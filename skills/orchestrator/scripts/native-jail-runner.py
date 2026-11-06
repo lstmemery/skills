@@ -4,14 +4,54 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 from herdr_jobs.records import JobError, fields, identifier, load_json, now, save, text, version
 
 
-def execute(request, run_process=subprocess.run):
+LAUNCHER = "codex-jail-agent"
+LIVE_JAIL = Path("/var/lib/pii-jail")
+
+
+def resolve_launcher(argv0, which=shutil.which):
+    """Map the fish-function names to the executable adapter; fail if it is not on PATH."""
+    if argv0 not in ("jail-agent", "omp-train", LAUNCHER):
+        raise JobError("invalid_input", "unsupported jail launcher")
+    path = which(LAUNCHER)
+    if not path:
+        raise JobError("unavailable_capability", f"{LAUNCHER} is not on PATH")
+    return path
+
+
+def prepare_scratch(request, cwd):
+    """Create <root>/work for this attempt and stage the optional task file in it.
+
+    The jail mounts <root>/work as /work, so this is the only way the task file
+    becomes visible; the host cwd (the leased worktree) is not mounted.
+    Returns (root, pointer_rewrite) where pointer_rewrite is (host_path, jail_path) or None.
+    """
+    exit_path = Path(text(request["exit_path"], "exit path", 4096)).resolve()
+    root = Path(text(request["scratch_root"], "scratch_root", 4096)) if "scratch_root" in request \
+        else exit_path.parent / f"jail-scratch-{request['attempt_id']}"
+    root = root.resolve()
+    if root == LIVE_JAIL or LIVE_JAIL in root.parents:
+        raise JobError("invalid_input", "scratch root must be outside the live jail root")
+    work = root / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    rewrite = None
+    if "task_file" in request:
+        source = Path(text(request["task_file"], "task_file", 4096)).resolve(strict=True)
+        if not source.is_file():
+            raise JobError("invalid_input", "task_file must be a regular file")
+        shutil.copyfile(source, work / source.name)
+        rewrite = (str(source), f"/work/{source.name}")
+    return root, rewrite
+
+
+def execute(request, run_process=subprocess.run, which=shutil.which):
     fields(request, ["schema_version", "job_id", "attempt_id", "cwd", "argv", "exit_path"],
-           label="native jail launch request")
+           optional=["scratch_root", "task_file"], label="native jail launch request")
     version(request["schema_version"])
     identifier(request["job_id"], "job_id")
     identifier(request["attempt_id"], "attempt_id")
@@ -28,6 +68,10 @@ def execute(request, run_process=subprocess.run):
         text(value, f"argv[{index}]")
     text(argv[-1], "task")
     exit_path = text(request["exit_path"], "exit path", 4096)
+    launcher = resolve_launcher(argv[0], which)
+    root, rewrite = prepare_scratch(request, cwd)
+    task = argv[-1].replace(*rewrite) if rewrite else argv[-1]
+    argv = [launcher, "--scratch", str(root), *argv[1:-1], task]
     try:
         result = run_process(argv, cwd=str(cwd), check=False)
         exit_code = result.returncode
