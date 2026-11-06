@@ -151,4 +151,34 @@ The commit gate requires a live-fingerprint denylist. It reads
 (`$XDG_CONFIG_HOME` honoured). A missing or empty file refuses the commit (exit
 2). Feed the file with `scripts/build_fingerprint_denylist.py`, which reads
 secret values from stdin and stores only 16-character sha256 prefixes at mode 600.
+
+### Feeding the denylist from a keys directory
+
+`scripts/extract_secret_fingerprints.py` extracts the secret values from a
+directory of credential files and feeds them to the builder in-process. It
+never prints, logs, or raises a value: the report lists, per file, the extracted
+count, the skipped line count, and the skipped line numbers, then a total. It
+exits 0 even when lines were skipped and 2 when no value was found (or the keys
+directory is missing). A human runs it, dry run first:
+
+```sh
+python3 <skill-dir>/scripts/extract_secret_fingerprints.py --keys-dir /home/deadhand/agents/keys --dry-run
+python3 <skill-dir>/scripts/extract_secret_fingerprints.py --keys-dir /home/deadhand/agents/keys
+```
+
+`--dry-run` computes everything and writes nothing. `--file PATH` overrides the
+denylist target (same default as the builder). Re-running is idempotent. Read
+the dry-run counts before the real run: a skipped line is one the extractor
+could not classify and refused to guess, so review those line numbers by hand
+and add any real secret with the builder. Walked recursively; symlinks, binary
+files and `README.md` are skipped. It takes whole-line single-token files,
+`KEY=value` / `export KEY=value`, JSON string leaves with secret-like keys or
+high-entropy values, WireGuard `PrivateKey`/`PresharedKey`, rclone-style
+config, and prose `label: value` lines whose label is secret-like (pass,
+password, secret, token, key, passphrase, app password) or whose value is
+high-entropy (length >= 16, no whitespace, all-hex with a digit and a letter,
+or at least three of lowercase/uppercase/digit/symbol). It never takes
+usernames, plain URLs, hostnames, emails, dates, fingerprints, public keys or
+placeholder words; for URLs with embedded credentials it takes the password
+part only. The full rules are in the script's docstring.
 The gate always scans the current directory's repository; no variable redirects it.
