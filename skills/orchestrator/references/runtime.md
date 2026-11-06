@@ -440,8 +440,10 @@ launch. Complete this setup checklist first:
    coordinator verify the path and resolve the setup before launching the task;
    do not accept an unverified path or replay a possibly started prompt.
 5. Prepare the task prompt as UTF-8 text. For a multiline prompt, place the
-   complete prompt in a run-adjacent file, named in `task_file` so the runner stages it into the jail's `/work` and pass the
-   documented one-line file-pointer instruction as the final task argument.
+   complete prompt in a run-adjacent file, named in `task_file` so the runner
+   stages it into the jail's `/work`, and pass the documented one-line
+   file-pointer instruction as the final task argument. The runner refuses a
+   `task_file` whose resolved path the final argument does not mention.
    Confirm the pointer resolves to that exact file before launch.
 
 Then prepare a request JSON containing
@@ -465,8 +467,10 @@ needs to be on PATH), stages the task file in `<scratch_root>/work`, and runs
 path keeps the ProtonVPN and credential guards, skips the bundle rebuild, and
 never touches the live `/var/lib/pii-jail/work`; the jail sees only
 `<scratch_root>/work` as `/work`, not the leased worktree (the cwd is host-side
-only; jail mounts are unchanged). It executes without a shell in the declared cwd, and writes an attempt-bound exit record even when launch
-fails. The coordinator observes the foreground process and verifies the exit
+only; jail mounts are unchanged). It executes without a shell in the declared
+cwd and writes an attempt-bound exit record even when launch fails: a missing
+launcher or refused scratch root records exit code 127 and then re-raises. A
+relative `scratch_root` resolves against the request cwd. The coordinator observes the foreground process and verifies the exit
 record, worker result, and requested checks; a zero exit alone is not task
 acceptance. This helper does not grant edit, commit, or deployment authority.
 Keep the jail-agent boundary and all task-specific authorization in force.

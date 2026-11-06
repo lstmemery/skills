@@ -53,6 +53,10 @@
     {
       "module": "test_codex_trust",
       "reason": "trust tests create worktrees and git repositories"
+    },
+    {
+      "module": "test_native_jail_runner",
+      "reason": "runner tests use a worktree-shaped cwd"
     }
   ]
 }

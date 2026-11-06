@@ -101,6 +101,57 @@ class NativeJailRunnerTests(unittest.TestCase):
             with self.assertRaises(runner.JobError):
                 runner.execute(request, run_process=lambda *a, **k: self.fail("launched"), which=FAKE_WHICH)
 
+    def _request(self, root, **extra):
+        return {"schema_version": 1, "job_id": "job1", "attempt_id": "attempt1",
+                "cwd": str(root), "exit_path": str(root / "exit.json"),
+                "argv": ["jail-agent", "--harness", "codex", "exec", "--skip-git-repo-check", "t"],
+                **extra}
+
+    def test_missing_launcher_still_writes_exit_record(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            with self.assertRaisesRegex(runner.JobError, "not on PATH"):
+                runner.execute(self._request(root), run_process=lambda *a, **k: self.fail("launched"),
+                               which=lambda name: None)
+            record = runner.load_json(root / "exit.json")
+            self.assertEqual((record["attempt_id"], record["job_id"], record["exit_code"]),
+                             ("attempt1", "job1", 127))
+
+    def test_refused_scratch_root_still_writes_exit_record(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            request = self._request(root, scratch_root="/var/lib/pii-jail/work")
+            with self.assertRaises(runner.JobError):
+                runner.execute(request, run_process=lambda *a, **k: self.fail("launched"), which=FAKE_WHICH)
+            self.assertEqual(runner.load_json(root / "exit.json")["exit_code"], 127)
+
+    def test_scratch_staging_failure_writes_exit_record(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "blocker").write_text("file, not a directory")
+            request = self._request(root, scratch_root=str(root / "blocker"))
+            with self.assertRaises(OSError):
+                runner.execute(request, run_process=lambda *a, **k: self.fail("launched"), which=FAKE_WHICH)
+            self.assertEqual(runner.load_json(root / "exit.json")["exit_code"], 127)
+
+    def test_relative_scratch_root_resolves_against_request_cwd(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            runner.execute(self._request(root, scratch_root="scr"),
+                           run_process=lambda *a, **k: SimpleNamespace(returncode=0), which=FAKE_WHICH)
+            self.assertTrue((root.resolve() / "scr" / "work").is_dir())
+
+    def test_task_file_not_referenced_by_task_is_refused_without_staging(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            brief = root / "brief.md"
+            brief.write_text("x")
+            request = self._request(root, scratch_root=str(root / "scr"), task_file=str(brief))
+            with self.assertRaisesRegex(runner.JobError, "task_file"):
+                runner.execute(request, run_process=lambda *a, **k: self.fail("launched"), which=FAKE_WHICH)
+            self.assertFalse((root / "scr" / "work" / "brief.md").exists())
+            self.assertEqual(runner.load_json(root / "exit.json")["exit_code"], 127)
+
     def test_rejects_non_jail_command_before_launch(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
