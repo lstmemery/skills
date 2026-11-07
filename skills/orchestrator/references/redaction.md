@@ -77,6 +77,39 @@ active contract:
 For both managed contracts, write the receipt last, after the result and every
 required artifact are durable, as specified in [managed-jobs.md](managed-jobs.md).
 
+## Live host safety
+
+Copy this section verbatim into any brief whose worker can reach a Proxmox
+host or container. Incident basis (2026-11-05): a worker piped `pct snapshot`
+into `head`; SIGPIPE killed it mid-run and left CT 122 frozen with
+`lock: snapshot` for about 8 minutes, which hung Joplin. Another worker removed
+firewall rules on CT 116.
+
+Rules:
+
+1. Never pipe `pct snapshot`, `pct delsnapshot`, `pct rollback`, or `vzdump`
+   into anything (`head`, `tail`, `grep`, `tee`, `sed`), and never wrap them in
+   `timeout` or any other signal-sending wrapper. A killed run leaves the CT
+   locked and frozen.
+2. Send their output to a file, run them in the foreground to completion, then
+   read the file afterwards: `pct snapshot ID NAME > /abs/path/out.log 2>&1`.
+3. To check for a stuck freeze, read only
+   `/sys/fs/cgroup/lxc/ID/ns/cgroup.freeze` (`1` is frozen, `0` is thawed).
+   Report lock, snapstate, and freeze state read-only with
+   `scripts/ct-lock-report.py`; do not run it against a live host unless the
+   brief says to.
+4. Never flush firewall rules (`iptables -F`, `nft flush`, `pve-firewall`
+   rule deletion or `stop`) and never delete a firewall rule on any host or CT.
+5. Do not recover anything without asking. That covers `pct unlock`,
+   `lxc-unfreeze`, writing to any cgroup file, killing a snapshot or backup, and
+   restarting a CT. Stop, report the lock/snapstate/freeze state, and wait for
+   the human.
+
+Recovery note for the human: on CT 122, `lxc-unfreeze` did not clear the
+freeze, but writing `0` to `/sys/fs/cgroup/lxc/122/ns/cgroup.freeze` did.
+This is a human-run step, not a worker step, and applies only after rule 5's
+question has been answered.
+
 ## Calibrate the output boundary and record its version
 
 A clean detector scan means only that the selected detector/configuration found
