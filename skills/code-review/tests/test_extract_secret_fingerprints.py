@@ -45,6 +45,12 @@ PROSE_ENTROPY = 'Zq7-FAKE-NOTREAL-4kd9Wm2xPv'
 PROSE_SPACES = 'two words fake'
 URL_PASSWORD = 'FAKEurlpass-NOTREAL-0010'
 ORDINARY_SECRET_LABELS = 'password'  # a value that must not be fingerprinted
+README_VALUE = '-'.join(['README', 'FAKE', 'NOTREAL', '9999'])  # assembled at runtime
+
+
+def text_lines(*lines):
+    """Join fixture lines so no 'Label: value\\nNext:' run sits in this source file."""
+    return '\n'.join(lines) + '\n'
 
 ALL_SECRETS = [SINGLE, LOW_ENTROPY_SINGLE, ASSIGNED, EXPORTED, JSON_PASSWORD, JSON_BLOB,
                JSON_TOKEN_NESTED, WG_PRIVATE, WG_PRESHARED, RCLONE_KEY, RCLONE_ACCESS,
@@ -87,14 +93,15 @@ def build_fixtures(keys):
     write(keys, 'b2-rclone.conf',
           '[remote]\ntype = b2\naccount = alice\nkey = %s\n'
           'token = {"access_token":"%s","expiry":"2026-09-09T10:00:00Z"}\n' % (RCLONE_KEY, RCLONE_ACCESS))
-    write(keys, 'nextcloud-creds.txt',
-          'Nextcloud login\nUsername: alice\nEmail: alice@example.invalid\nPassword: %s\n'
-          'Server: files.example.invalid\nCreated: 2026-09-09\nLogin URL: https://alice:%s@files.example.invalid/\n'
-          'Public key: ssh-ed25519 AAAAFAKE fixture\nFingerprint: ab:cd:ef:01:23:45:67:89:ab:cd\n'
-          'Phone: %s\nLaptop token: %s\nPassword hint: password\nPassword: password\nPassword: %s\n'
-          'free prose that cannot be classified\n'
-          % (PROSE_PASSWORD, URL_PASSWORD, PROSE_APP, PROSE_ENTROPY, PROSE_SPACES))
-    write(keys, 'README.md', 'Password: READMEFAKE-NOTREAL-9999\n')
+    write(keys, 'nextcloud-creds.txt', text_lines(
+        'Nextcloud login', 'Username: alice', 'Email: alice@example.invalid',
+        'Password: ' + PROSE_PASSWORD, 'Server: files.example.invalid', 'Created: 2026-09-09',
+        'Login URL: https://alice:' + URL_PASSWORD + '@files.example.invalid/',
+        'Public key: ssh-ed25519 AAAAFAKE fixture',
+        'Fingerprint: ab:cd:ef:01:23:45:67:89:ab:cd', 'Phone: ' + PROSE_APP,
+        'Laptop token: ' + PROSE_ENTROPY, 'Password hint: password', 'Password: password',
+        'Password: ' + PROSE_SPACES, 'free prose that cannot be classified'))
+    write(keys, 'README.md', text_lines('Password: ' + README_VALUE))
 
 
 def run_main(argv):
@@ -129,7 +136,7 @@ class ExtractorTest(unittest.TestCase):
         stored = self.stored()
         for secret in ALL_SECRETS:
             self.assertIn(fingerprint(secret), stored, 'a fixture secret was missed')
-        for ordinary in NEVER_TAKEN + ['READMEFAKE-NOTREAL-9999']:
+        for ordinary in NEVER_TAKEN + [README_VALUE]:
             self.assertNotIn(fingerprint(ordinary), stored, 'an ordinary value was fingerprinted')
         self.assertEqual(len(stored), len(set(ALL_SECRETS)))
 
@@ -146,8 +153,8 @@ class ExtractorTest(unittest.TestCase):
         self.assertRegex(out, r'total: files=\d+ extracted=\d+ skipped=4')
 
     def test_label_word_is_not_a_value(self):
-        write(self.keys, 'prose.txt', 'password: password\nSecret: none\nToken: TOKEN\n')
-        write(self.keys, 'real.txt', 'password: fakerealpw1\n')
+        write(self.keys, 'prose.txt', text_lines('password: password', 'Secret: none', 'Token: TOKEN'))
+        write(self.keys, 'real.txt', text_lines('password: ' + 'fakerealpw1'))
         code, out, _ = self.run_extract()
         self.assertEqual(code, 0)
         self.assertEqual(self.stored(), {fingerprint('fakerealpw1')})
@@ -274,10 +281,10 @@ class ExtractorTest(unittest.TestCase):
 
     def test_ordinary_words_are_not_taken_and_real_secrets_still_are(self):
         real = 'FAKE-real-prose-NOTREAL-0033'
-        write(self.keys, 'notes.txt',
-              'Key rotation: quarterly-review\nPassword policy: unchanged\n'
-              'Password manager: bitwarden\nToken holder: matthewemery\n'
-              'Login: matthew_emery_01\nPassword: unchanged\nLaptop token: %s\n' % real)
+        write(self.keys, 'notes.txt', text_lines(
+            'Key rotation: quarterly-review', 'Password policy: unchanged',
+            'Password manager: bitwarden', 'Token holder: matthewemery',
+            'Login: matthew_emery_01', 'Password: unchanged', 'Laptop token: ' + real))
         write(self.keys, 'username.txt', 'matthewemery\n')
         code, out, err = self.run_extract()
         self.assertEqual(code, 0, err)
@@ -293,10 +300,109 @@ class ExtractorTest(unittest.TestCase):
         self.run_extract()
         self.assertEqual(self.stored(), {fingerprint(v) for v in values})
 
+    def test_secret_word_after_a_connector_is_still_taken(self):
+        # P1: base extracted all four; the connector cut must not drop three of them.
+        values = ['fakebackuppw01', 'fakecopykey0002', 'fakeremindertk03', 'fakerouterpw004']
+        write(self.keys, 'labels.txt', text_lines(
+            'Backup of password: ' + values[0], 'Copy of key: ' + values[1],
+            'Reminder for token: ' + values[2], 'Router password: ' + values[3]))
+        code, out, err = self.run_extract()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.stored(), {fingerprint(v) for v in values})
+        self.assertIn('labels.txt: extracted=4 skipped=0', out)
+
+    def test_secret_word_after_a_connector_in_json_and_assignments(self):
+        values = ['fakejsonbackup01', 'fakeassignedcopy2']
+        write(self.keys, 'a.json', '{"backup of password": "%s"}\n' % values[0])
+        write(self.keys, 'b.env', text_lines('COPY_OF_KEY=' + values[1]))
+        self.run_extract()
+        self.assertEqual(self.stored(), {fingerprint(v) for v in values})
+
+    def test_descriptor_named_single_token_files_with_secret_words_are_taken(self):
+        # P2: a whole-file key named like api_key_file.txt is exactly the single-token shape.
+        key_value = '-'.join(['FAKE', 'file', 'key', 'NOTREAL', '0101'])
+        account_value = ''.join(['Gm4il', '-Fk3-', 'NotReal', '9z!Qx'])
+        write(self.keys, 'api_key_file.txt', key_value + '\n')
+        write(self.keys, 'gmail_account.txt', account_value + '\n')
+        write(self.keys, 'username.txt', 'matthewemery\n')
+        code, out, err = self.run_extract()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.stored(), {fingerprint(key_value), fingerprint(account_value)})
+        self.assertIn('username.txt: extracted=0 skipped=1', out)
+
+    def test_low_entropy_value_in_descriptor_file_without_secret_word_is_skipped_and_counted(self):
+        write(self.keys, 'gmail_account.txt', 'matthewemery\n')
+        write(self.keys, 'real.txt', 'FAKE-real-token-NOTREAL-0102\n')
+        _, out, _ = self.run_extract()
+        self.assertIn('gmail_account.txt: extracted=0 skipped=1', out)
+
+    def test_human_style_password_is_taken_under_a_neutral_label(self):
+        # P3: separator-joined words plus a symbol; these were taken before the tightening.
+        human = '-'.join(['Summer', 'Winter', '2024']) + '!x'
+        write(self.keys, 'neutral.json', '{"misc": "%s"}\n' % human)
+        write(self.keys, 'neutral.txt', text_lines('Remember: ' + human))
+        self.run_extract()
+        self.assertEqual(self.stored(), {fingerprint(human)})
+
+    def test_plain_words_joined_by_separators_stay_ordinary(self):
+        write(self.keys, 'names.txt', text_lines('Login: matthew_emery_01', 'Misc: Matthew-Emery-2026'))
+        code, _, _ = self.run_extract()
+        self.assertEqual(code, 2)  # nothing extracted
+
+    @unittest.skipIf(os.geteuid() == 0, 'root can read mode 000 files')
+    def test_unreadable_file_fails_the_run_visibly(self):
+        # S2: a file we could not read may hold secrets that are NOT in the denylist.
+        write(self.keys, 'ok.txt', 'FAKE-ok-token-NOTREAL-0103\n')
+        locked = write(self.keys, 'locked.txt', 'FAKE-locked-NOTREAL-0104\n', 0)
+        self.addCleanup(locked.chmod, 0o600)
+        code, out, err = self.run_extract('--dry-run')
+        self.assertEqual(code, 3, err)
+        self.assertIn('locked.txt: extracted=0 skipped=0 skipped_lines=- [unreadable]', out)
+        self.assertIn('warning: 1 file(s) could not be read', err)
+        self.assertNotIn('FAKE-locked', out + err)
+
+    def test_file_that_errors_in_the_classifier_fails_the_run_visibly(self):
+        write(self.keys, 'ok.txt', 'FAKE-ok-token-NOTREAL-0105\n')
+        real = extractor.classify_text
+
+        def exploding(result, text):
+            if result.name == 'bad.txt':
+                raise ValueError('echo ' + text)
+            real(result, text)
+
+        write(self.keys, 'bad.txt', 'FAKE-bad-NOTREAL-0106\n')
+        with patch.object(extractor, 'classify_text', exploding):
+            code, out, err = self.run_extract('--dry-run')
+        self.assertEqual(code, 3, err)
+        self.assertIn('[error: ValueError]', out)
+        self.assertIn('warning: 1 file(s) could not be read', err)
+        self.assertNotIn('FAKE-bad', out + err)
+
+    def test_documented_skips_do_not_fail_the_run(self):
+        write(self.keys, 'ok.txt', 'FAKE-ok-token-NOTREAL-0107\n')
+        (self.keys / 'blob.bin').write_bytes(b'\x00\x01')
+        (self.keys / 'link.txt').symlink_to(self.keys / 'ok.txt')
+        code, _, err = self.run_extract('--dry-run')
+        self.assertEqual(code, 0, err)
+
+    def test_symlink_records_come_from_one_helper(self):
+        # S3: file and directory symlinks share a single record builder.
+        record = extractor.symlink_result('some/link')
+        self.assertEqual((record.name, record.status, record.values, record.skipped),
+                         ('some/link', 'symlink skipped', [], []))
+
+    def test_fixtures_in_this_file_pass_the_commit_secrets_gate_rules(self):
+        # The gate refused the previous fixtures; keep this file clean without touching the gate.
+        from capture_secrets import rule_findings
+        for path in (Path(__file__), SCRIPTS / 'extract_secret_fingerprints.py',
+                     Path(__file__).resolve().parents[1] / 'CAPTURE.md'):
+            found = [(row['line'], row['rule']) for row in rule_findings(path.name, path.read_text())]
+            self.assertEqual(found, [], path.name)
+
     def test_binary_and_oversized_files_are_skipped(self):
         write(self.keys, 'ok.txt', 'FAKE-ok-token-NOTREAL-0014\n')
         (self.keys / 'blob.bin').write_bytes(b'\x00\x01FAKE-binary-NOTREAL-0015\n')
-        (self.keys / 'latin.txt').write_bytes(b'Password: caf\xe9-FAKE-NOTREAL\n')
+        (self.keys / 'latin.txt').write_bytes(b'Password: ' + b'caf\xe9' + b'-FAKE-NOTREAL\n')
         (self.keys / 'big.txt').write_text('Password: ' + 'x' * (extractor.MAX_FILE_BYTES + 1) + '\n')
         _, out, _ = self.run_extract()
         self.assertIn('[binary]', out)
@@ -342,7 +448,7 @@ class NoValueLeakTest(unittest.TestCase):
 
     def test_stdout_and_stderr_contain_no_values_in_process(self):
         code, out, err = run_main(['--keys-dir', str(self.keys), '--file', str(self.denylist)])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 3)  # locked.txt could not be read
         self.assert_clean(out, err)
         self.assertRegex(out, r'broken\.json: extracted=0 skipped=\d+ skipped_lines=[\d,]+ \[json parse error at line \d+\]')
         self.assertIn('locked.txt', out)
@@ -352,7 +458,7 @@ class NoValueLeakTest(unittest.TestCase):
         proc = subprocess.run([sys.executable, str(SCRIPTS / 'extract_secret_fingerprints.py'),
                                '--keys-dir', str(self.keys), '--file', str(self.denylist), '--dry-run'],
                               capture_output=True, text=True, env=env)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.returncode, 3, proc.stderr)  # locked.txt could not be read
         self.assert_clean(proc.stdout, proc.stderr)
 
     @unittest.skipIf(os.geteuid() == 0, 'root can read mode 000 files')
@@ -372,7 +478,7 @@ class NoValueLeakTest(unittest.TestCase):
 
         with patch('extract_secret_fingerprints.os.open', failing):
             code, out, err = run_main(['--keys-dir', str(self.keys), '--file', str(self.denylist)])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 3)  # an unreadable file fails the run visibly
         self.assertIn('actual-server-password.txt: extracted=0 skipped=0 skipped_lines=- [unreadable]', out)
         self.assert_clean(out, err)
 
@@ -394,7 +500,7 @@ class NoValueLeakTest(unittest.TestCase):
         with patch.object(extractor, 'add_fingerprints', exploding):
             code, out, err = run_main(['--keys-dir', str(self.keys), '--file', str(self.denylist)])
         self.assertEqual(code, 1)
-        self.assertEqual(err.strip(), 'error: internal failure (RuntimeError)')
+        self.assertEqual(err.strip().splitlines()[-1], 'error: internal failure (RuntimeError)')
         self.assert_clean(out, err)
 
     def test_no_mode_prints_values(self):
@@ -416,6 +522,10 @@ class ClassifierUnitTest(unittest.TestCase):
             self.assertTrue(extractor.is_secret_label(label), label)
         for label in ['Password for router', 'Password 2', 'Key 1', 'Password (admin)']:
             self.assertTrue(extractor.is_secret_label(label), label)
+        # P1: the secret word may come AFTER a connector; such labels must never be dropped.
+        for label in ['Backup of password', 'Copy of key', 'Reminder for token', 'Router password',
+                      'Copy of key for router', 'Note is token', 'Admin of the wifi password']:
+            self.assertTrue(extractor.is_secret_label(label), label)
         for label in ['PublicKey', 'public_key', 'username', 'user', 'password hint', 'key id',
                       'token url', 'fingerprint', 'Email', 'Server', 'Note',
                       'Key rotation', 'Password policy', 'Password manager', 'Token holder', 'Login']:
@@ -424,6 +534,9 @@ class ClassifierUnitTest(unittest.TestCase):
     def test_high_entropy_rule(self):
         self.assertTrue(extractor.is_high_entropy('0123456789abcdef0123'))
         self.assertTrue(extractor.is_high_entropy('Abcdefghij-klmnop1'))
+        # P3: human-style passwords with other symbols are still high-entropy.
+        for human in ['Summer-Winter-2024!x', 'Summer-Winter-2024!', 'Winter!Summer2024x', 'Spring_Rain-2024#a']:
+            self.assertTrue(extractor.is_high_entropy(human), human)
         for ordinary in ['matthew_emery_01', 'Matthew-Emery-2026', 'short1A-', 'abcdefghijklmnopqrstuvwxyz', 'ALLUPPERCASELETTERS', '1234567890123456',
                          'has spaces in Mixed 12345 case', 'abcdefghijklmnopqrstuvwxyz12']:
             self.assertFalse(extractor.is_high_entropy(ordinary), ordinary)

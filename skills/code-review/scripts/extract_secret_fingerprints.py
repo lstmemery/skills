@@ -30,21 +30,39 @@ as PublicKey), comments, section headers, values under 8 characters, and
 placeholder words (``password``, ``none``, ``true`` ...).
 
 Secret-like label: after dropping parenthesised text and splitting on
-punctuation/camelCase, a token is pass, password, passwd, pwd, passphrase,
-secret, token, key, credential(s), psk (trailing digits ignored), or ends in
-key/token/secret/password/passphrase (apikey, client_secret). A label whose
-last word is a descriptor (id, name, user, url, host, email, hint, path, ...) or
-which has a word starting with "pub" is never secret-like.
+punctuation/camelCase (trailing digits ignored), the label must END in a secret
+word, read either as the whole label ('backup of password', 'router password')
+or as the words before any for/of/is ('password for router'); either reading is
+enough, so a doubtful label is taken rather than dropped. Secret words are
+pass, password, passwd, pwd, passphrase, secret, token, key, credential(s), psk,
+or a word ending in key/token/secret/password/passphrase (apikey, client_secret).
+'key rotation' or 'password policy' end in another word and are not secret-like.
+A label with a word starting with "pub" is never secret-like. For a value under
+a label that is not secret-like, a label whose last word is a descriptor (id,
+name, user, url, host, email, hint, path, file, account, status, ...) is
+public: only the credential-URL case is still taken.
+
+A one-line file is skipped (and counted) when its name stem ends in a descriptor
+word, has no secret word anywhere ('username', 'gmail_account') and the value is
+not high-entropy. A stem with a secret word ('api_key_file') or a high-entropy
+value is taken.
 
 High-entropy: length >= 16, no whitespace, and either all hex digits with at
 least one digit and one letter, or at least three of the four classes
-lowercase / uppercase / digit / other symbol.
+lowercase / uppercase / digit / other symbol. Exception: words and numbers
+joined only by '-', '_' or '.' (user_name_01, Matthew-Emery-2026) read as names
+and are not high-entropy, so an unlabelled value of that shape is not taken and
+not counted; under a secret-like label it is still taken. Any other symbol
+('Summer-Winter-2024!x') keeps the value high-entropy.
 
 Exit 0 on success (even with skipped lines), 2 when no value was found or the
-input is invalid, 3 when a directory could not be listed (everything readable is
-still processed, a warning goes to stderr and the directory is listed with
-``[unreadable directory]``), 1 on an internal error. With --dry-run everything is computed
-and nothing is written.
+input is invalid, 3 when something that should have been scanned was not: a
+directory that could not be listed (listed as ``[unreadable directory]``), a
+file that could not be read (``[unreadable]``) or whose classifier failed
+(``[error: ...]``). Everything else is still processed and a warning goes to
+stderr; treat exit 3 as a failed run. Symlinks, binary and oversized files are
+deliberate, documented skips and do not change the exit code. With --dry-run
+everything is computed and nothing is written.
 """
 import argparse
 import json
@@ -108,6 +126,12 @@ class FileResult:
             self.skipped.append(line_number)
 
 
+def symlink_result(name):
+    result = FileResult(name)
+    result.status = 'symlink skipped'
+    return result
+
+
 def label_tokens(label):
     label = re.sub(r'\([^)]*\)', ' ', label)
     label = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', label)
@@ -116,23 +140,29 @@ def label_tokens(label):
     return [token for token in tokens if token]
 
 
-def label_head(tokens):
-    """Words before 'for'/'of'/'is': 'password for router' is about the password."""
-    for index, token in enumerate(tokens):
-        if index and token in CONNECTORS:
-            return tokens[:index]
-    return tokens
+def label_ends(tokens):
+    """Each way to end the label: whole, or just before any for/of/is ('password for router')."""
+    return [tokens] + [tokens[:index] for index, token in enumerate(tokens) if index and token in CONNECTORS]
 
 
 def is_secret_label(label):
     tokens = label_tokens(label)
     if not tokens or any(token.startswith('pub') for token in tokens):
         return False
-    head = label_head(tokens)
-    last = head[-1]
-    # The label must END in a secret word: 'key rotation' or 'password policy' are about
-    # something else, and the value after them is ordinary prose.
-    return last in SECRET_WORDS or last.endswith(SECRET_SUFFIXES)
+    # The label must END in a secret word, either the whole label ('backup of password',
+    # 'router password') or the part before for/of/is ('password for router'). 'key
+    # rotation' or 'password policy' are about something else, and the value after them is
+    # ordinary prose. Either reading is enough: a doubtful label is taken, not dropped.
+    return any(is_secret_word(words[-1]) for words in label_ends(tokens))
+
+
+def is_secret_word(token):
+    return token in SECRET_WORDS or token.endswith(SECRET_SUFFIXES)
+
+
+def has_secret_word(label):
+    """True when any word of the label is a secret word (api_key_file, gmail password hint)."""
+    return any(is_secret_word(token) for token in label_tokens(label))
 
 
 def is_public_label(label):
@@ -146,8 +176,11 @@ def is_high_entropy(value):
     if HEX.match(value):
         return bool(re.search(r'\d', value)) and bool(re.search(r'[A-Fa-f]', value))
     segments = [part for part in re.split(r'[^A-Za-z0-9]+', value) if part]
-    if len(segments) > 1 and all(part.isalpha() or part.isdigit() for part in segments):
-        return False  # words and numbers joined by separators (user_name_01), not random
+    if (len(segments) > 1 and re.fullmatch(r'[A-Za-z0-9_.\-]+', value)
+            and all(part.isalpha() or part.isdigit() for part in segments)):
+        # Words and numbers joined only by - _ . (user_name_01, Matthew-Emery-2026) read as
+        # names. Any other symbol ('Summer-Winter-2024!x') keeps the value high-entropy.
+        return False
     classes = (bool(re.search(r'[a-z]', value)), bool(re.search(r'[A-Z]', value)),
                bool(re.search(r'\d', value)), bool(re.search(r'[^A-Za-z0-9]', value)))
     return sum(classes) >= 3
@@ -316,7 +349,9 @@ def classify_text(result, text):
             classify_lines(result, lines)
             return
         reason, value = candidate(line)
-        if value is None or is_public_label(Path(result.name).stem):
+        stem = Path(result.name).stem
+        descriptor_file = is_public_label(stem) and not has_secret_word(stem) and not is_high_entropy(value or '')
+        if value is None or descriptor_file:
             result.skip(number)  # e.g. username.txt: a descriptor, not a secret
         else:
             result.take(value)
@@ -376,21 +411,22 @@ def walk(keys_dir):
         subdirs.sort()
         for subdir in subdirs:
             if (Path(directory) / subdir).is_symlink():
-                result = FileResult(str((Path(directory) / subdir).relative_to(keys_dir)))
-                result.status = 'symlink skipped'
-                results.append(result)
+                results.append(symlink_result(str((Path(directory) / subdir).relative_to(keys_dir))))
         for filename in sorted(files):
             path = Path(directory) / filename
             name = str(path.relative_to(keys_dir))
             if filename.lower() in SKIPPED_NAMES:
                 continue
             if path.is_symlink():
-                result = FileResult(name)
-                result.status = 'symlink skipped'
-                results.append(result)
+                results.append(symlink_result(name))
                 continue
             results.append(process_file(path, name))
     return results
+
+
+def is_failed_file(result):
+    """A file we meant to scan but could not (unreadable, or the classifier failed)."""
+    return result.status == 'unreadable' or result.status.startswith('error:')
 
 
 def format_result(result):
@@ -414,8 +450,12 @@ def run(argv):
     for result in results:
         print(format_result(result))
     blocked = [result for result in results if result.status == UNREADABLE_DIRECTORY]
+    failed = [result for result in results if is_failed_file(result)]
     if blocked:
         print(f'warning: {len(blocked)} unreadable directory(ies) not scanned; secrets inside '
+              'them are NOT in the denylist', file=sys.stderr)
+    if failed:
+        print(f'warning: {len(failed)} file(s) could not be read or classified; secrets inside '
               'them are NOT in the denylist', file=sys.stderr)
     values = [value for result in results for value in result.values]
     skipped = sum(len(result.skipped) for result in results)
@@ -428,7 +468,7 @@ def run(argv):
         print(f'dry run: {added} new fingerprint(s) would be added to {target}; nothing written')
     else:
         print(f'{added} new fingerprint(s) added to {target}')
-    return 3 if blocked else 0
+    return 3 if blocked or failed else 0
 
 
 def main(argv=None):

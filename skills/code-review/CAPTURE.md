@@ -159,10 +159,12 @@ directory of credential files and feeds them to the builder in-process. It
 never prints, logs, or raises a value: the report lists, per file, the extracted
 count, the skipped line count, and the skipped line numbers, then a total. It
 exits 0 even when lines were skipped, 2 when no value was found (or the keys
-directory is missing), and 3 when a directory could not be listed: that
-directory is named in the report as `[unreadable directory]`, a warning goes to
-stderr, and everything readable is still processed. Treat exit 3 as a failed
-run: fix the permissions and rerun. A human runs it, dry run first:
+directory is missing), and 3 when something that should have been scanned was
+not: a directory that could not be listed (`[unreadable directory]`), a file that
+could not be read (`[unreadable]`) or classified (`[error: ...]`). A warning goes
+to stderr and everything else is still processed. Treat exit 3 as a failed run:
+fix the permissions and rerun. Symlinks, binary and oversized files are
+documented skips and do not change the exit code. A human runs it, dry run first:
 
 ```sh
 python3 <skill-dir>/scripts/extract_secret_fingerprints.py --keys-dir /home/deadhand/agents/keys --dry-run
@@ -177,10 +179,19 @@ and add any real secret with the builder. Walked recursively; symlinks, binary
 files and `README.md` are skipped. It takes whole-line single-token files,
 `KEY=value` / `export KEY=value`, JSON string leaves with secret-like keys or
 high-entropy values, WireGuard `PrivateKey`/`PresharedKey`, rclone-style
-config, and prose `label: value` lines whose label is secret-like (pass,
-password, secret, token, key, passphrase, app password) or whose value is
-high-entropy (length >= 16, no whitespace, all-hex with a digit and a letter,
-or at least three of lowercase/uppercase/digit/symbol). It never takes
+config, and prose `label: value` lines whose label is secret-like or whose
+value is high-entropy. A label is secret-like when it ends in a secret word
+(pass, password, secret, token, key, passphrase, credential, psk, or a word
+ending in key/token/secret), read either as the whole label (`Backup of
+password`, `Router password`) or as the words before a for/of/is (`Password for
+router`); `Key rotation` and `Password policy` are not. High-entropy means length
+>= 16, no whitespace, and all-hex with a digit and a letter, or at least three of
+lowercase/uppercase/digit/symbol. Words and numbers joined only by `-`, `_` or
+`.` (`Matthew-Emery-2026`) read as names: an unlabelled value of that shape is
+neither taken nor counted, while one under a secret-like label is taken. A
+one-line file named like a descriptor (`username.txt`, `gmail_account.txt`) is
+skipped and counted unless its value is high-entropy or the name has a secret
+word (`api_key_file.txt`). It never takes
 usernames, plain URLs, hostnames, emails, dates, fingerprints, public keys or
 placeholder words; for URLs with embedded credentials it takes the password
 part only. The full rules are in the script's docstring.
