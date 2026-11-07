@@ -41,7 +41,9 @@ least one digit and one letter, or at least three of the four classes
 lowercase / uppercase / digit / other symbol.
 
 Exit 0 on success (even with skipped lines), 2 when no value was found or the
-input is invalid, 1 on an internal error. With --dry-run everything is computed
+input is invalid, 3 when a directory could not be listed (everything readable is
+still processed, a warning goes to stderr and the directory is listed with
+``[unreadable directory]``), 1 on an internal error. With --dry-run everything is computed
 and nothing is written.
 """
 import argparse
@@ -58,6 +60,7 @@ from build_fingerprint_denylist import MIN_VALUE_LENGTH, add_fingerprints  # noq
 from commit_gate import default_denylist_path  # noqa: E402
 
 MAX_FILE_BYTES = 1024 * 1024
+UNREADABLE_DIRECTORY = 'unreadable directory'
 SKIPPED_NAMES = {'readme.md'}
 
 SECRET_WORDS = {'pass', 'password', 'passwd', 'pwd', 'passphrase', 'secret', 'token',
@@ -67,9 +70,12 @@ DESCRIPTOR_WORDS = {'id', 'name', 'user', 'username', 'url', 'uri', 'host', 'hos
                     'email', 'mail', 'address', 'date', 'path', 'file', 'type', 'hint',
                     'comment', 'note', 'notes', 'expiry', 'expires', 'created', 'modified',
                     'fingerprint', 'endpoint', 'port', 'version', 'size', 'length',
-                    'count', 'label', 'title', 'description', 'kdf'}
+                    'count', 'label', 'title', 'description', 'kdf', 'login', 'holder', 'manager',
+                    'policy', 'rotation', 'account', 'owner', 'handle', 'status'}
+CONNECTORS = {'for', 'of', 'is'}
 PLACEHOLDERS = {'true', 'false', 'yes', 'no', 'none', 'null', 'nil', 'empty', 'na', 'n/a',
-                'tbd', 'todo', 'redacted', 'unset', 'undefined', 'example', 'changeme'} | SECRET_WORDS
+                'tbd', 'todo', 'redacted', 'unset', 'undefined', 'example', 'changeme',
+                'unchanged', 'unknown', 'same', 'hidden', 'masked', 'blank', 'obscured'} | SECRET_WORDS
 
 ASSIGNMENT = re.compile(r'^(?:export\s+)?([A-Za-z_][\w.\- ]{0,39}?)\s*=\s*(.*)$')
 LABELLED = re.compile(r'^([A-Za-z][\w.\-/ ()]{0,39}?)\s*:\s*(.*)$')
@@ -105,8 +111,16 @@ class FileResult:
 def label_tokens(label):
     label = re.sub(r'\([^)]*\)', ' ', label)
     label = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', label)
-    tokens = [token.rstrip('0123456789') or token
+    tokens = [token.rstrip('0123456789')
               for token in re.split(r'[^A-Za-z0-9]+', label.lower()) if token]
+    return [token for token in tokens if token]
+
+
+def label_head(tokens):
+    """Words before 'for'/'of'/'is': 'password for router' is about the password."""
+    for index, token in enumerate(tokens):
+        if index and token in CONNECTORS:
+            return tokens[:index]
     return tokens
 
 
@@ -114,9 +128,11 @@ def is_secret_label(label):
     tokens = label_tokens(label)
     if not tokens or any(token.startswith('pub') for token in tokens):
         return False
-    if tokens[-1] in DESCRIPTOR_WORDS:
-        return False
-    return any(token in SECRET_WORDS or token.endswith(SECRET_SUFFIXES) for token in tokens)
+    head = label_head(tokens)
+    last = head[-1]
+    # The label must END in a secret word: 'key rotation' or 'password policy' are about
+    # something else, and the value after them is ordinary prose.
+    return last in SECRET_WORDS or last.endswith(SECRET_SUFFIXES)
 
 
 def is_public_label(label):
@@ -129,6 +145,9 @@ def is_high_entropy(value):
         return False
     if HEX.match(value):
         return bool(re.search(r'\d', value)) and bool(re.search(r'[A-Fa-f]', value))
+    segments = [part for part in re.split(r'[^A-Za-z0-9]+', value) if part]
+    if len(segments) > 1 and all(part.isalpha() or part.isdigit() for part in segments):
+        return False  # words and numbers joined by separators (user_name_01), not random
     classes = (bool(re.search(r'[a-z]', value)), bool(re.search(r'[A-Z]', value)),
                bool(re.search(r'\d', value)), bool(re.search(r'[^A-Za-z0-9]', value)))
     return sum(classes) >= 3
@@ -297,8 +316,8 @@ def classify_text(result, text):
             classify_lines(result, lines)
             return
         reason, value = candidate(line)
-        if value is None:
-            result.skip(number)
+        if value is None or is_public_label(Path(result.name).stem):
+            result.skip(number)  # e.g. username.txt: a descriptor, not a secret
         else:
             result.take(value)
         return
@@ -347,8 +366,19 @@ def process_file(path, name):
 
 def walk(keys_dir):
     results = []
-    for directory, subdirs, files in os.walk(keys_dir, followlinks=False):
+
+    def unreadable(error):  # class and path only: never the OS message
+        result = FileResult(str(Path(error.filename).relative_to(keys_dir)) if error.filename else '.')
+        result.status = UNREADABLE_DIRECTORY
+        results.append(result)
+
+    for directory, subdirs, files in os.walk(keys_dir, followlinks=False, onerror=unreadable):
         subdirs.sort()
+        for subdir in subdirs:
+            if (Path(directory) / subdir).is_symlink():
+                result = FileResult(str((Path(directory) / subdir).relative_to(keys_dir)))
+                result.status = 'symlink skipped'
+                results.append(result)
         for filename in sorted(files):
             path = Path(directory) / filename
             name = str(path.relative_to(keys_dir))
@@ -383,6 +413,10 @@ def run(argv):
     results = walk(args.keys_dir)
     for result in results:
         print(format_result(result))
+    blocked = [result for result in results if result.status == UNREADABLE_DIRECTORY]
+    if blocked:
+        print(f'warning: {len(blocked)} unreadable directory(ies) not scanned; secrets inside '
+              'them are NOT in the denylist', file=sys.stderr)
     values = [value for result in results for value in result.values]
     skipped = sum(len(result.skipped) for result in results)
     print(f'total: files={len(results)} extracted={len(values)} skipped={skipped}')
@@ -394,7 +428,7 @@ def run(argv):
         print(f'dry run: {added} new fingerprint(s) would be added to {target}; nothing written')
     else:
         print(f'{added} new fingerprint(s) added to {target}')
-    return 0
+    return 3 if blocked else 0
 
 
 def main(argv=None):

@@ -158,8 +158,11 @@ secret values from stdin and stores only 16-character sha256 prefixes at mode 60
 directory of credential files and feeds them to the builder in-process. It
 never prints, logs, or raises a value: the report lists, per file, the extracted
 count, the skipped line count, and the skipped line numbers, then a total. It
-exits 0 even when lines were skipped and 2 when no value was found (or the keys
-directory is missing). A human runs it, dry run first:
+exits 0 even when lines were skipped, 2 when no value was found (or the keys
+directory is missing), and 3 when a directory could not be listed: that
+directory is named in the report as `[unreadable directory]`, a warning goes to
+stderr, and everything readable is still processed. Treat exit 3 as a failed
+run: fix the permissions and rerun. A human runs it, dry run first:
 
 ```sh
 python3 <skill-dir>/scripts/extract_secret_fingerprints.py --keys-dir /home/deadhand/agents/keys --dry-run

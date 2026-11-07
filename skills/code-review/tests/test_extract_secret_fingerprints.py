@@ -241,6 +241,57 @@ class ExtractorTest(unittest.TestCase):
         _, out, _ = self.run_extract()
         self.assertEqual(self.stored(), {fingerprint('FAKE-real-token-NOTREAL-0013')})
         self.assertIn('link.txt: extracted=0 skipped=0 skipped_lines=- [symlink skipped]', out)
+        self.assertIn('linkdir: extracted=0 skipped=0 skipped_lines=- [symlink skipped]', out)
+
+    @unittest.skipIf(os.geteuid() == 0, 'root can list mode 000 directories')
+    def test_unreadable_directory_is_reported_and_fails_the_run_visibly(self):
+        write(self.keys, 'ok.txt', 'FAKE-ok-token-NOTREAL-0030\n')
+        hidden_secret = 'FAKE-hidden-dir-NOTREAL-0031'
+        write(self.keys, 'noaccess/inner.txt', hidden_secret + '\n')
+        write(self.keys, 'outer/noaccess2/inner.txt', hidden_secret + '2\n')
+        for relative in ('noaccess', 'outer/noaccess2'):
+            (self.keys / relative).chmod(0)
+            self.addCleanup((self.keys / relative).chmod, 0o700)
+        for extra in ((), ('--dry-run',)):
+            code, out, err = self.run_extract(*extra)
+            self.assertEqual(code, 3, err)
+            self.assertIn('noaccess: extracted=0 skipped=0 skipped_lines=- [unreadable directory]', out)
+            self.assertIn('outer/noaccess2: extracted=0 skipped=0 skipped_lines=- [unreadable directory]', out)
+            self.assertIn('warning: 2 unreadable director', err)
+            self.assertNotIn(hidden_secret, out + err)
+        # The readable part is still fingerprinted (the first, non-dry run wrote it).
+        self.assertEqual(self.stored(), {fingerprint('FAKE-ok-token-NOTREAL-0030')})
+
+    @unittest.skipIf(os.geteuid() == 0, 'root can list mode 000 directories')
+    def test_unreadable_keys_dir_itself_fails(self):
+        write(self.keys, 'ok.txt', 'FAKE-ok-token-NOTREAL-0032\n')
+        self.keys.chmod(0)
+        self.addCleanup(self.keys.chmod, 0o700)
+        code, out, err = self.run_extract('--dry-run')
+        self.assertNotEqual(code, 0)
+        self.assertIn('[unreadable directory]', out)
+        self.assertIn('warning:', err)
+
+    def test_ordinary_words_are_not_taken_and_real_secrets_still_are(self):
+        real = 'FAKE-real-prose-NOTREAL-0033'
+        write(self.keys, 'notes.txt',
+              'Key rotation: quarterly-review\nPassword policy: unchanged\n'
+              'Password manager: bitwarden\nToken holder: matthewemery\n'
+              'Login: matthew_emery_01\nPassword: unchanged\nLaptop token: %s\n' % real)
+        write(self.keys, 'username.txt', 'matthewemery\n')
+        code, out, err = self.run_extract()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.stored(), {fingerprint(real)})
+        self.assertIn('username.txt: extracted=0 skipped=1', out)
+        for word in ('quarterly-review', 'unchanged', 'bitwarden', 'matthewemery', 'matthew_emery_01'):
+            self.assertNotIn(word, out + err)
+
+    def test_real_secrets_under_looser_labels_are_still_taken(self):
+        values = ['FAKE-for-router-NOTREAL-0034', 'FAKE-numbered-NOTREAL-0035', 'fakeplainpassword']
+        write(self.keys, 'labels.txt',
+              'Password for router: %s\nKey 1: %s\nPassword 2 (old): %s\n' % tuple(values))
+        self.run_extract()
+        self.assertEqual(self.stored(), {fingerprint(v) for v in values})
 
     def test_binary_and_oversized_files_are_skipped(self):
         write(self.keys, 'ok.txt', 'FAKE-ok-token-NOTREAL-0014\n')
@@ -363,14 +414,17 @@ class ClassifierUnitTest(unittest.TestCase):
                       'PrivateKey', 'PresharedKey', 'client_secret', 'access_token', 'passphrase',
                       'Admin user password', 'key', 'Laptop token', 'password (old)']:
             self.assertTrue(extractor.is_secret_label(label), label)
+        for label in ['Password for router', 'Password 2', 'Key 1', 'Password (admin)']:
+            self.assertTrue(extractor.is_secret_label(label), label)
         for label in ['PublicKey', 'public_key', 'username', 'user', 'password hint', 'key id',
-                      'token url', 'fingerprint', 'Email', 'Server', 'Note']:
+                      'token url', 'fingerprint', 'Email', 'Server', 'Note',
+                      'Key rotation', 'Password policy', 'Password manager', 'Token holder', 'Login']:
             self.assertFalse(extractor.is_secret_label(label), label)
 
     def test_high_entropy_rule(self):
         self.assertTrue(extractor.is_high_entropy('0123456789abcdef0123'))
         self.assertTrue(extractor.is_high_entropy('Abcdefghij-klmnop1'))
-        for ordinary in ['short1A-', 'abcdefghijklmnopqrstuvwxyz', 'ALLUPPERCASELETTERS', '1234567890123456',
+        for ordinary in ['matthew_emery_01', 'Matthew-Emery-2026', 'short1A-', 'abcdefghijklmnopqrstuvwxyz', 'ALLUPPERCASELETTERS', '1234567890123456',
                          'has spaces in Mixed 12345 case', 'abcdefghijklmnopqrstuvwxyz12']:
             self.assertFalse(extractor.is_high_entropy(ordinary), ordinary)
 
