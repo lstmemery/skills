@@ -65,6 +65,11 @@ class CtLockReportTest(unittest.TestCase):
             self.assertEqual(result["state"], "unknown", output)
             self.assertIsNone(result["stuck"], output)
 
+    def test_failed_pct_query_keeps_positive_frozen_signal(self):
+        result, _ = self.run_with("--pct-exit=2\n--freeze--\n1\n")
+        self.assertEqual(result["state"], "unknown")
+        self.assertIs(result["stuck"], True)
+
     def test_known_state_is_marked(self):
         result, _ = self.run_with(CLEAN)
         self.assertEqual(result["state"], "known")

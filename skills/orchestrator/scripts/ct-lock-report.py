@@ -4,7 +4,8 @@
 Runs one fixed read-only command over ssh (`pct config ID` and a read of the
 cgroup.freeze file). Only the lock, snapstate, and freeze values are printed;
 other config lines are never echoed.
-If the pct query fails, state is "unknown", stuck is null, and the exit code is 3. Nothing is unlocked, unfrozen, or changed.
+If the pct query fails, state is "unknown" and the exit code is 3; stuck is true
+when the freeze read still shows 1, otherwise null. Nothing is unlocked, unfrozen, or changed.
 """
 
 from __future__ import annotations
@@ -84,7 +85,8 @@ def report(host: str, ct: int, runner=ssh_runner) -> dict:
     else:
         # The pct query failed or gave no exit status: never report a clean CT.
         result["state"] = "unknown"
-        result["stuck"] = None
+        # A positive freeze signal is still evidence of a stuck CT; absence is not.
+        result["stuck"] = True if result["frozen"] else None
     return result
 
 
