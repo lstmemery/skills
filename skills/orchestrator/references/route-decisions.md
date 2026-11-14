@@ -29,24 +29,27 @@ observation and escalation evidence/count. `requested_override` preserves the
 submitted override before completion. A resolved tuple is never evidence that
 the user requested those model and effort values.
 
-The coordinator may supply a task-specific assessment:
+The coordinator selects the best-fit starting level. For a starting level above
+1 without explicit model/effort pins, supply a task-specific assessment. No
+prior failure is required for initial selection:
 
 ```json
 {
+  "model_level": 4,
   "task_class": "interview",
   "routing_assessment": {
     "task_class": "interview",
     "difficulty_evidence": {
-      "source": "attempt-1/check.json",
-      "summary": "The first attempt missed conflicting requirements."
+      "source": "task.md",
+      "summary": "The assignment requires resolving conflicting owner requirements."
     },
-    "sufficiency_reason": "One reasoning-effort step should resolve the conflict.",
-    "escalation_steps": 1
+    "sufficiency_reason": "Terra medium fits this bounded synthesis task."
   }
 }
 ```
 
-Without an assessment, a level-1 assignment records its supplied task file and
+Initial selection records zero escalation steps. Without an assessment, a
+level-1 assignment records its supplied task file and
 output expectation as the bounded-work evidence. An escalation records its
 failure source/summary and expected improvement. This is coordinator testimony,
 not an automated claim that the model is sufficient. `escalation_steps` must
@@ -60,7 +63,8 @@ selects the cheapest compatible configured tuple without adding model/effort
 fields to the user override. Either CSV column may satisfy the initial constraint
 (`choice: constraint` when it comes from the fallback column); this does not
 claim that another provider failed or authorize an operational fallback. If
-that constrained choice is above level 1, hold for per-task escalation evidence.
+that constrained choice is above level 1, require a per-task starting assessment
+or evidence of an actual escalation.
 Thus “use Claude for five interviews” cannot silently become five Opus-high
 assignments. Unsupported combinations are holds; the helper never invents a
 tuple. Operational fallback still requires its same-level structured observation.
@@ -71,6 +75,10 @@ Claude aliases such as `opus` and `sonnet` cannot establish an exact version.
 Every effect checks the unchanged spec and resolved model, an admitted attempt
 identity, and the actual shared lease. A boolean in a worker record is not proof
 of admission. Retry-ready workers rediscover capabilities before a fresh start.
+
+The [temporary Pi Go lane](pi-go-lane.md) adds an explicit `pi_lane: true`
+opt-in with `model_level` 1–6. Its decision also binds the lane policy hash; it
+never selects a CSV fallback or changes a jail route.
 
 ## Holds, evidence and lease lifetime
 

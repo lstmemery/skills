@@ -48,7 +48,7 @@ class LadderRegressionTest(unittest.TestCase):
     def test_partial_pin_is_completed_from_one_tuple(self):
         job = self.prepare(override={"instruction": "pin effort", "effort": "max"})
         self.assertEqual((job["model"], job["provider"], job["route"]["runtime"],
-                          job["override"]["effort"]), ("gpt-6-luna", "codex", "codex", "max"))
+                          job["override"]["effort"]), ("gpt-6.1-sol", "codex", "codex", "max"))
 
     def test_pi_catalog_identity_is_stripped_only_for_selected_provider(self):
         self.assertEqual(_native_model("pi", "opencode-go/mimo-v2.6-pro", "opencode-go"),

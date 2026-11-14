@@ -29,7 +29,9 @@ python3 scripts/herdr-jobs.py run --manifest request.json \
 
 ## Escalate from recorded evidence
 
-A level above 1 needs structured evidence or a complete explicit tuple. For
+Choose the best-fit starting level with `model_level` and a per-task
+`routing_assessment` (see [route decisions](route-decisions.md)); an initial
+choice above level 1 needs no prior failure. For a subsequent escalation to
 level 2, the following records a concrete reasoning failure from the prior
 level. Higher jumps also require `"authorization": "user"`.
 

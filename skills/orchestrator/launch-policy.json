@@ -64,5 +64,41 @@
       "inventory",
       "local_file_analysis"
     ]
+  },
+  "pi_lane": {
+    "enabled": true,
+    "temporary": true,
+    "levels": {
+      "1": {
+        "model": "gpt-6-luna",
+        "effort": "low",
+        "status": "matched"
+      },
+      "2": {
+        "model": "claude-haiku-5-5",
+        "effort": "low",
+        "status": "matched"
+      },
+      "3": {
+        "model": "claude-haiku-5-5",
+        "effort": "high",
+        "status": "matched"
+      },
+      "4": {
+        "model": "claude-haiku-5-5",
+        "effort": "max",
+        "status": "approximate"
+      },
+      "5": {
+        "model": "kimi-k3.1-pro",
+        "effort": "high",
+        "status": "trial"
+      },
+      "6": {
+        "model": "gemini-4-argon",
+        "effort": "high",
+        "status": "matched"
+      }
+    }
   }
 }

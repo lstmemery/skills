@@ -29,8 +29,9 @@ linked artifacts.
 ## Select the branch
 
 For ordinary work, read [model routing](references/model-routing.md) before
-assignment. Choose the cheapest sufficient level from the executable CSV ladder;
-pin explicit requests, escalate only on demonstrated difficulty, and use only
+assignment. Choose the best-fit starting level from the executable CSV ladder,
+or the explicitly opted-in [temporary Pi lane](references/pi-go-lane.md).
+Pin explicit requests, escalate only on demonstrated failure, and use only
 the same-level configured fallback with concrete availability/quota evidence.
 Keep research and shopping jail defaults outside the ladder.
 

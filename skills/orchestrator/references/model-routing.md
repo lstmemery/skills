@@ -2,33 +2,37 @@
 
 Read before selecting an ordinary worker's level, fallback, or escalation.
 [model-ladder.csv](../model-ladder.csv) is the executable tuple authority, copied
-verbatim from the user's `~/Documents/model-ladder.csv` on 2026-10-25. The
-[launch policy](../launch-policy.json) references that packaged file and defaults
-to level 1. Future CSV changes are reviewable repository changes; do not mutate
-the source CSV, maintain a second tuple table in prose, or edit runtime defaults.
+from the user's `~/Documents/model-ladder.csv`, synchronized on 2026-11-12
+for the approved Terra update. The [launch policy](../launch-policy.json)
+references that packaged file. Level 1 is the compatibility default when a
+manifest omits a level, not the coordinator's required starting choice. Future
+CSV changes are reviewable repository changes; synchronize the Documents copy
+when an approved ladder change is applied, and do not maintain a second tuple
+table in prose or edit runtime defaults.
 The source and packaged copies drifted before 2026-10-25. The
 `test_packaged_ladder_matches_documents_copy_when_present` regression test
 compares them when `/home/deadhand/Documents/model-ladder.csv` is available,
 and reports a unified diff on drift; it skips when that optional local copy is
 absent (such as in CI).
-OpenCode Go was retired on 2026-10-25 and is no longer a primary or fallback
-route in the packaged ladder.
+OpenCode Go remains outside the primary/fallback CSV. On 2026-11-12 Matt
+approved a [temporary opt-in Pi lane](pi-go-lane.md) using levels 1–6. Its
+policy tuples never become an automatic fallback.
 
-## Choose the cheapest sufficient level
+## Choose the best-fit starting level
 
-Start routine, bounded work at level 1: deterministic tool operations need no
-agent at all. Levels 2–4 add reasoning effort for investigation, unfamiliar
-code, and tasks whose previous attempt exposed a concrete difficulty. Level 5
-is a different model step; check its exact effort support before use.
-Reserve levels 6–7 for demonstrated cross-module difficulty, complex diagnosis,
-or a failed lower-level approach. Level 8 is the ceiling for the hardest
-reasoning when evidence justifies it. This is selection guidance, not a model
-benchmark or an automatic classifier.
+Choose the level best suited to the assignment up front; do not require a
+level-1 attempt first. Deterministic tool operations need no agent. Luna covers
+cheap, bounded work; Terra low through high covers the middle; Sol high/max
+covers complex implementation and diagnosis. Level 8 remains the existing
+ceiling. These are routing hypotheses to validate against acceptance checks,
+not guarantees inferred from model names or a composite benchmark.
 
-Keep level 1 as the default for bounded work. Trial level 2 for sign-sensitive
-derivations and technical-paper audits, and require an independent
-recomputation before relying on the result. The trial is a task-class
-comparison, not an automatic route change.
+Set `model_level` and record a per-task `routing_assessment` with task class,
+difficulty source/summary, and sufficiency reason for an unpinned starting
+choice above level 1. Initial selection needs no invented failure evidence;
+its escalation count is zero. See [route decisions](route-decisions.md).
+Trial level 2 for sign-sensitive derivations and technical-paper audits, and
+require an independent recomputation before relying on the result.
 
 An explicit user model, effort, provider, or harness remains pinned by dimension.
 Record only the requested dimensions in `override`, together with the user's
@@ -38,9 +42,10 @@ tuple. See [route decisions](route-decisions.md) for constraint completion,
 per-task evidence, actionable holds and the shared native dispatch entrypoint.
 A named `omp` stays `omp`; `pi` is never its alias.
 
-For an unpinned worker, set `model_level` to an integer 1–8; omission selects
-level 1 unless an older policy explicitly sets an ordinary runtime. An
-instruction-only override preserves that instruction and still uses the ladder.
+For an unpinned worker, choose and set `model_level` to an integer 1–8;
+omission selects level 1 unless an older policy explicitly sets an ordinary
+runtime. An instruction-only override preserves that instruction and still
+uses the ladder.
 The helper pins the CSV hash, requested tuple, native aliases, and effective
 choice. Preview a direct route without launching or writing state:
 
@@ -89,9 +94,9 @@ independently useful work that fits the budget.
 Explicit user requests can select any level immediately and remain fixed.
 
 The user's approximate 2× cost increase per level is an ordering heuristic.
-Do not derive dollar prices, token budgets, or quota sizes from it. There are
-two active subscription pools, Codex and Claude; preserve their observed
-remaining capacity.
+Do not derive dollar prices, token budgets, or quota sizes from it. Codex and Claude remain the ordinary subscription pools; the temporary
+Pi lane uses the separate OpenCode Go pool. Preserve observed remaining capacity
+in each pool.
 
 ## Calibration by model and harness
 
@@ -106,7 +111,8 @@ registry, context packet, retries, checks, latency, and cost.
 | Claude Code + Opus 5.5 orchestrator | Complete handoffs, hooks/permission rules, high effort for synthesis | Compare high with max on a fixed regression set; treat max-turn output as partial until checked. |
 | Codex + gpt-6.1-sol orchestrator | Outcome-first brief, transport-bound IDs, deterministic trace checks | Use high for ordinary orchestration; promote to max only for measured high-risk synthesis or debugging. |
 | Codex CLI + gpt-6-luna low | Literal mode, short context packet, exact fields, one or two named checks | Retain low only after exact-ID, schema-recovery, and forbidden-edit cases pass; raise on ambiguity or cross-file effects. |
-| Codex CLI + gpt-6-luna medium through max | Same authority boundary with a bounded tool loop | Sweep effort on identical cases and keep the lowest setting that preserves recovery and verification. |
+| Codex CLI + gpt-6-luna medium | Same authority boundary with a bounded tool loop | Keep for cheap bounded tasks whose external checks pass. |
+| Codex CLI + gpt-6.1-terra low/medium/high | Scoped implementation or investigation with explicit acceptance checks | Compare against replaced Luna and Sol routes on acceptance, retries, elapsed time, and observed quota use; choose the best-fit effort up front. |
 | Codex CLI + gpt-6.1-sol high/max | Multi-file implementation with explicit protected paths and acceptance tests | Use high as baseline; reserve max for difficult diagnosis or targeted review after a cheaper pass exposes real uncertainty. |
 | Claude Code + Sonnet 5.5 | Complete subagent prompt, allowlist, max-turn bound, and acceptance checks | Start medium/high for routine implementation or exploration; promote to Opus for unresolved ambiguity or long-horizon synthesis. |
 | Claude Code + Opus 5.5 worker | Hard diagnosis or independent review with deterministic oracle | Start high; use max only when the unresolved case has enough decision value. |
@@ -114,9 +120,9 @@ registry, context packet, retries, checks, latency, and cost.
 | omp / oh-my-pi | Validate installed task-agent metadata, effort mapping, structured output, and isolation policy | Use cheap roles for literal slices and slower roles for inference only after the configured ceiling and retry behavior are verified. |
 
 Worker mode stays explicit in every brief and never selects a ladder level.
-Promote only on a concrete trigger such as ambiguity, cross-file impact,
-conflicting evidence, a failed external check, or a schema-recovery failure;
-confidence or extra tokens alone are not promotion evidence.
+Use ambiguity, cross-file impact, and conflicting evidence to select the
+initial level. Subsequent escalation requires the demonstrated failure evidence
+described above; confidence or extra tokens alone are not promotion evidence.
 
 ## Fallback and quota evidence
 

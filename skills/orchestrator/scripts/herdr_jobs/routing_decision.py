@@ -50,9 +50,11 @@ def decision_for(spec, policy):
                                    else "Cheapest compatible primary; no difficulty escalation"),
         }
     level = selected.get("level")
-    if level is not None and level > 1 and not ({"model", "effort"} & pins.keys()) and not escalation:
+    if (level is not None and level > 1 and not ({"model", "effort"} & pins.keys())
+            and not escalation and spec.get("routing_assessment") is None):
         raise JobError("decision_needed", "harness/provider preference does not authorize higher capacity; "
-                       "record per-task difficulty and escalation or request a representable lower route")
+                       "record a per-task routing_assessment for the starting level "
+                       "or escalation evidence for a retry")
     if escalation:
         validate_escalation(escalation, spec["model_level"])
         steps = assessment.get("escalation_steps", 1)
@@ -64,7 +66,7 @@ def decision_for(spec, policy):
         normalized = HARNESS_ALIASES.get(value, value) if key == "runtime" else billing_pool(value) if key == "provider" else value
         if resolved[key] != normalized:
             raise JobError("conflict", f"route violates the user's {key} pin")
-    return {"schema_version": 1, "job_id": spec["job_id"],
+    result = {"schema_version": 1, "job_id": spec["job_id"],
             "task_sha256": digest(spec.get("task", "").encode()),
             "requested": requested, "pins": pins, "resolved": resolved,
             "task_class": assessment["task_class"],
@@ -75,6 +77,9 @@ def decision_for(spec, policy):
             "escalation": deepcopy(escalation),
             "escalation_steps": assessment.get("escalation_steps", 1 if escalation else 0),
             "fallback": deepcopy(selected.get("fallback"))}
+    if selected.get("lane") == "pi_go":
+        result.update(lane="pi_go", lane_sha256=digest(encoded(policy["pi_lane"])))
+    return result
 
 
 def validate_decision(spec, policy):

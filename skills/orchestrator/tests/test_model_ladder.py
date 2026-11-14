@@ -22,9 +22,9 @@ import test_transport
 EXPECTED = [
     (("gpt-6-luna", "low", "codex", "codex"), ("claude-sonnet-5-5", "low", "claude", "claude")),
     (("gpt-6-luna", "medium", "codex", "codex"), ("claude-sonnet-5-5", "medium", "claude", "claude")),
-    (("gpt-6-luna", "xhigh", "codex", "codex"), ("claude-sonnet-5-5", "medium", "claude", "claude")),
-    (("gpt-6-luna", "max", "codex", "codex"), ("claude-sonnet-5-5", "high", "claude", "claude")),
-    (("gpt-6.1-sol", "low", "codex", "codex"), ("claude-sonnet-5-5", "medium", "claude", "claude")),
+    (("gpt-6.1-terra", "low", "codex", "codex"), ("claude-sonnet-5-5", "medium", "claude", "claude")),
+    (("gpt-6.1-terra", "medium", "codex", "codex"), ("claude-sonnet-5-5", "high", "claude", "claude")),
+    (("gpt-6.1-terra", "high", "codex", "codex"), ("claude-sonnet-5-5", "medium", "claude", "claude")),
     (("gpt-6.1-sol", "high", "codex", "codex"), ("claude-sonnet-5-5", "medium", "claude", "claude")),
     (("gpt-6.1-sol", "max", "codex", "codex"), ("claude-sonnet-5-5", "high", "claude", "claude")),
     (("claude-opus-5-5", "high", "claude", "claude"), ("gpt-6-astra", "high", "codex", "codex")),
@@ -266,7 +266,7 @@ class LadderTest(unittest.TestCase):
             self.prepared(override={"instruction": "Named harness", "runtime": "omp"})
         effort_only = self.prepared(override={"instruction": "Pinned effort", "effort": "max"})
         self.assertEqual((effort_only["model"], effort_only["provider"], effort_only["override"]["effort"]),
-                         ("gpt-6-luna", "codex", "max"))
+                         ("gpt-6.1-sol", "codex", "max"))
         instruction = self.prepared(override={"instruction": "Preserve the user's scope"})
         self.assertEqual(instruction["override"]["instruction"], "Preserve the user's scope")
         with self.assertRaises(JobError):

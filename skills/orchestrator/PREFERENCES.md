@@ -35,8 +35,9 @@ acceptance of worker output.
   [model routing](references/model-routing.md). Start at the level the
   coordinator judges best suited to the job (not necessarily level 1; Matt
   2026-10-24), escalate on demonstrated failure with recorded evidence, and
-  preserve the three independent
-  billing pools. That reference owns ordinary model defaults and same-level
+  preserve the independent billing pools. The temporary
+  [Pi / OpenCode Go lane](references/pi-go-lane.md) is opt-in, uses its own
+  level-1–6 mapping, and is never an automatic fallback. That reference owns ordinary model defaults and same-level
   fallback selection; explicit requests and the research/shopping jail rules win.
 - Inside Herdr, place each worker in a new pane in its own new workspace; the
   managed path's topology is set and validated in
@@ -106,9 +107,10 @@ acceptance of worker output.
 - "Luna agents" (or "luna workers") means the **Codex** harness running
   `gpt-6-luna` at **max** effort (`codex -m gpt-6-luna -c
   model_reasoning_effort=max`, Herdr kind `codex`). This named request is pinned
-  at the ladder's level 4 primary. The level 4 fallback uses `claude-sonnet-5-5`
-  at high effort through the Claude harness and provider. Preflight verifies
-  its exact model and effort before launch.
+  independently of the integer ladder: pass a complete explicit Codex tuple,
+  since Luna max is no longer a ladder primary. Do not translate this named
+  request into Terra medium or a Claude fallback. Preflight verifies the exact
+  model and effort before launch.
 - Retry tuning is run-scoped. Prefer a supported per-run override and record it
   in run state. Never edit shared pi/Codex settings for transient rate limits;
   when a runtime has no supported per-run override, record the staged change and

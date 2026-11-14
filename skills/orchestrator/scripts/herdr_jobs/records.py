@@ -509,9 +509,11 @@ def absolute(value, base):
 def policy_record(value):
     # Defer to break the records.py -> model_ladder.py -> records.py import cycle.
     from .model_ladder import billing_pool
+    # Defer records.py -> pi_go_lane.py -> records.py.
+    from .pi_go_lane import validate_config
 
     fields(value, ["schema_version", "default_concurrency", "max_concurrency", "topology", "routes", "runtime_kinds"],
-           ["provider_admission", "jail_stream_idle_timeout_ms", "model_ladder", "local_lane"])
+           ["provider_admission", "jail_stream_idle_timeout_ms", "model_ladder", "local_lane", "pi_lane"])
     version(value["schema_version"])
     if "model_ladder" in value:
         ladder = fields(value["model_ladder"], ["csv", "default_level"], label="model_ladder")
@@ -536,6 +538,8 @@ def policy_record(value):
             identifier(route["runtime"], "route runtime")
         if route["mode"] == "jail" and route["runtime"] != "codex":
             invalid("version 1 supports the documented Codex jail route only")
+    if "pi_lane" in value:
+        validate_config(value["pi_lane"])
     local_lane = value.get("local_lane")
     if local_lane is not None:
         fields(local_lane, ["model", "provider", "effort", "service_unit",
@@ -633,7 +637,7 @@ JOB_OPTIONAL_FIELDS = (
     "override", "repository_worktree", "worker_result", "task_class",
     "model_level", "model_fallback", "escalation", "worker_mode", "mode",
     "protected_paths", "editable_paths", "acceptance_tests", "required_context",
-    "tracker_writes", "local_lane", "independent_validator", "local_lane_scope",
+    "tracker_writes", "pi_lane", "local_lane", "independent_validator", "local_lane_scope",
     "prompt_transport", "dependencies", "mutation_targets", "remote_authority",
     "review_of", "review_kind", "prior_head", "routing_assessment",
     "candidate_branch", "structured_brief")
@@ -696,6 +700,8 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
                                load_ladder, select, validate_escalation,
                                validate_provider_harness)
     from .review_jobs import expand_jobs
+    # Defer records.py -> pi_go_lane.py -> records.py.
+    from .pi_go_lane import select as select_pi_go
 
     # Also deferred for records.py -> routing_decision.py -> records.py.
     from .routing_decision import decision_for
@@ -737,6 +743,11 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
         local_lane_opt_in = job.get("local_lane", False)
         if type(local_lane_opt_in) is not bool:
             invalid(f"{job_id}.local_lane must be explicitly true or false")
+        pi_lane_opt_in = job.get("pi_lane", False)
+        if type(pi_lane_opt_in) is not bool:
+            invalid(f"{job_id}.pi_lane must be explicitly true or false")
+        if pi_lane_opt_in and local_lane_opt_in:
+            invalid(f"{job_id}: pi_lane and local_lane are mutually exclusive")
         independent_validator = (independent_validator_record(job["independent_validator"])
                                 if "independent_validator" in job else None)
         scope = job_path_scope(job, job_id, manifest_path.parent)
@@ -830,12 +841,30 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
         if "model_level" in job and ladder_config is None:
             invalid("model_level requires a model_ladder policy")
         if ("model_level" in job and job["model_level"] > 1
-                and "escalation" not in job):
+                and "escalation" not in job and "routing_assessment" not in job):
             pinned_fields = set((override or ())).intersection(
                 {"runtime", "model", "provider", "effort"})
             if len(pinned_fields) < 4:
-                invalid("levels above 1 require structured escalation evidence or a complete explicit tuple")
-        if route["mode"] == "agent" and ladder_config is not None:
+                invalid("levels above 1 require a routing_assessment, structured escalation evidence, "
+                        "or a complete explicit tuple")
+        if pi_lane_opt_in:
+            if job["task_kind"] != "ordinary":
+                invalid(f"{job_id}: pi_lane cannot change a jail task")
+            if "model_fallback" in job:
+                invalid(f"{job_id}: pi_lane has no automatic fallback")
+            selection = select_pi_go(policy.get("pi_lane"), job.get("model_level"))
+            if explicit:
+                pins = {key: override[key] for key in ("runtime", "provider", "model", "effort")
+                        if key in override}
+                for key, value in pins.items():
+                    normalized = billing_pool(value) if key == "provider" else value
+                    if normalized != selection[key]:
+                        raise JobError("conflict", f"{job_id}: pi_lane violates the user's {key} pin")
+            route = {"mode": "agent", "runtime": "pi"}
+            model = selection["model"]
+            override = {"instruction": requested_override.get("instruction", "Approved temporary Pi Go lane"),
+                        "effort": selection["effort"]}
+        if route["mode"] == "agent" and ladder_config is not None and not pi_lane_opt_in:
             use_ladder = not explicit and (route["runtime"] is None or "model_level" in job)
             if use_ladder:
                 selection = select(ladder_levels, job.get("model_level", ladder_config["default_level"]),
@@ -962,7 +991,7 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
         if brief_errors:
             invalid(f"{job_id}: worker brief {task_path} must be corrected before launch: "
                     + "; ".join(brief_errors))
-        if selection is not None and explicit and not local_lane_opt_in:
+        if selection is not None and explicit and not local_lane_opt_in and not pi_lane_opt_in:
             prepared_job["override"] = requested_override
         prepared_job["requested_override"] = requested_override
         prepared_job["route_decision"] = decision_for(prepared_job, policy)

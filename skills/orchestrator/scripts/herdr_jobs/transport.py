@@ -454,13 +454,24 @@ class NativeTransport:
             raise JobError("unavailable_capability", "Pi native model effort discovery requires installed Pi and Node")
         agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR", str(Path.home() / ".pi/agent")))
         config_path = agent_dir / "models.json"
+        resolved_executable = Path(executable).resolve()
+        version_file = resolved_executable.parent.parent / "install/current-version"
+        if resolved_executable.parent.name == "bin" and version_file.is_file():
+            managed_version = version_file.read_text().strip()
+            if (managed_version in ("", ".", "..")
+                    or re.fullmatch(r"[A-Za-z0-9._+-]+", managed_version) is None):
+                raise JobError("unavailable_capability", "managed Pi version is invalid")
+            release_bin = version_file.parent / "releases" / managed_version / "node_modules/.bin/pi"
+            if not release_bin.is_file() or not os.access(release_bin, os.X_OK):
+                raise JobError("unavailable_capability", "managed Pi version executable is missing")
+            resolved_executable = release_bin.resolve()
         candidates = [parent / "node_modules" / package / "dist/compat.js"
-                      for parent in Path(executable).resolve().parents
+                      for parent in resolved_executable.parents
                       for package in ("@earendil-works/pi-ai", "@mariozechner/pi-ai")]
         module = next((path for path in candidates if path.is_file()), None)
         if module is None:
             raise JobError("unavailable_capability", "Pi installed model capability module is unavailable; verify an adapter")
-        package_root = next((parent for parent in Path(executable).resolve().parents
+        package_root = next((parent for parent in resolved_executable.parents
                              if (parent / "dist/core/model-config.js").is_file()
                              and (parent / "dist/core/provider-composer.js").is_file()), None)
         if config_path.exists() and package_root is None:

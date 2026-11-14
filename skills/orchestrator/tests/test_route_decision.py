@@ -115,6 +115,29 @@ class RouteDecisionTest(unittest.TestCase):
                 self.assertEqual(spec["route_decision"]["resolved"]["model"], "gpt-6-luna")
                 validate_decision(spec, request["policy"])
 
+    def test_best_fit_start_retains_assessment_without_inventing_failure_or_pins(self):
+        assessment = {
+            "task_class": "interview",
+            "difficulty_evidence": {
+                "source": str(self.root / "task.md"),
+                "summary": "Resolve conflicting requirements across several owners.",
+            },
+            "sufficiency_reason": "Selected starting capacity fits the supplied task scope.",
+        }
+        for level in range(2, 9):
+            with self.subTest(level=level):
+                request = self.request(model_level=level, routing_assessment=assessment)
+                spec = request["jobs"][0]
+                decision = validate_decision(spec, request["policy"])
+                self.assertEqual(decision["level"], level)
+                self.assertEqual(decision["pins"], {})
+                self.assertIsNone(decision["escalation"])
+                self.assertEqual(decision["escalation_steps"], 0)
+                self.assertEqual(decision["difficulty_evidence"], assessment["difficulty_evidence"])
+                self.assertEqual(decision["sufficiency_reason"], assessment["sufficiency_reason"])
+        with self.assertRaisesRegex(JobError, "routing_assessment"):
+            self.request(model_level=4)
+
     def test_exact_pins_and_per_task_escalation_retain_their_evidence(self):
         request = self.request(override=self.claude_pin())
         decision = request["jobs"][0]["route_decision"]
