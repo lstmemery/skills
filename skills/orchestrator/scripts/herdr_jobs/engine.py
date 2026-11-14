@@ -803,14 +803,21 @@ class Engine:
             if len(self.prompt(job).encode()) > 100000:
                 raise JobError("invalid_input", f"{job['spec']['job_id']}: managed prompt exceeds 100000 UTF-8 bytes")
 
-    def bind(self, capabilities):
+    def bind(self, capabilities, *, cleanup_only=False):
         if capabilities["session_id"] != self.state["session_id"]:
             raise JobError("conflict", "run belongs to a different Herdr server/session")
-        if digest(encoded(capabilities["binding"])) != self.state["binding_digest"]:
-            raise JobError("conflict", "host binding changed; reconcile this run before changing adapters")
         for job in self.state["jobs"]:
             if capabilities["models"].get(job["spec"]["job_id"]) != job["resolved_model"]:
                 raise JobError("conflict", "model resolution changed during this run")
+        current_binding = digest(encoded(capabilities["binding"]))
+        if current_binding != self.state["binding_digest"]:
+            if not cleanup_only:
+                raise JobError("conflict", "host binding changed; use finish with a current verified --host-contract for cleanup")
+            for job in self.state["jobs"]:
+                job["history"].append({"action": "cleanup_binding_verified", "observed_at": now(),
+                                       "launch_binding_digest": self.state["binding_digest"],
+                                       "cleanup_binding_digest": current_binding})
+            self.checkpoint()
 
     def prompt(self, job):
         spec = job["spec"]
@@ -897,7 +904,10 @@ class Engine:
             optional_blocks.append(
                 "jail_work: read every required_context test and fixture before synthesis; the launcher checks their visibility before execution"
             )
-        if spec.get("writes_repository"):
+        if spec.get("repository_checkout"):
+            optional_blocks.append("approved_repository_checkout: " + encoded(spec["repository_checkout"]).decode()
+                                   + "; perform only the authorized checkout action; preserve existing work; record resulting HEAD and checks")
+        elif spec.get("writes_repository"):
             optional_blocks.append(
                 "repository_change: preserve the recorded worktree/base; do not edit protected controls or acceptance tests; return the candidate record; inspect the full diff and run git diff --check and every acceptance test at every model level; implementation escalation requires a concrete reasoning failure; self-review is optional, independent review is mandatory before integration"
             )

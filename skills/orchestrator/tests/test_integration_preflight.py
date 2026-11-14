@@ -83,6 +83,60 @@ class IntegrationPreflightTests(unittest.TestCase):
         }
         (self.task_dir / "result.json").write_text(json.dumps(result) + "\n")
 
+    def test_approved_fast_forward_needs_no_worker_roster_or_review_bundle(self):
+        shutil.rmtree(self.task_dir)
+        (self.run_dir / "workers.txt").unlink()
+        result = subprocess.run([sys.executable, str(CLI), "--repo", str(self.repo),
+                                 "--target", "main", "--run-dir", str(self.run_dir),
+                                 "--candidate", f"orch/task-1={self.head}",
+                                 "--approved-instruction", "Merge this reviewed README change."],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(Path(json.loads(result.stdout)["evidence"]).read_text())
+        self.assertEqual(report["outcome"], "ready")
+        self.assertEqual(report["target_head"], self.base)
+        self.assertEqual(report["candidates"][0]["head"], self.head)
+        self.assertEqual(self.git("-C", str(self.repo), "rev-parse", "HEAD"), self.base)
+
+    def test_approved_fast_forward_preserves_dirty_divergent_and_secret_guards(self):
+        command = [sys.executable, str(CLI), "--repo", str(self.repo), "--target", "main",
+                   "--run-dir", str(self.run_dir), "--candidate", "orch/task-1",
+                   "--approved-instruction", "Merge the approved candidate."]
+        (self.repo / "untracked.txt").write_text("preserve\n")
+        dirty = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(dirty.returncode, 0)
+        self.assertIn("clean checkout", dirty.stderr)
+        (self.repo / "untracked.txt").unlink()
+        self.git("-C", str(self.repo), "switch", "orch/task-1")
+        (self.repo / "credential.txt").write_text("ghp_" + "A1b2C3d4" * 5)
+        self.git("-C", str(self.repo), "add", "credential.txt")
+        self.git("-C", str(self.repo), "commit", "-m", "synthetic credential fixture")
+        self.git("-C", str(self.repo), "switch", "main")
+        secret = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(secret.returncode, 0)
+        self.assertIn("secret screening refused", secret.stderr)
+        self.assertNotIn("A1b2C3d4", secret.stdout + secret.stderr)
+        (self.repo / "main-only.txt").write_text("target changed\n")
+        self.git("-C", str(self.repo), "add", "main-only.txt")
+        self.git("-C", str(self.repo), "commit", "-m", "target divergence")
+        divergent = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(divergent.returncode, 0)
+        self.assertIn("no target divergence", divergent.stderr)
+        self.assertFalse((self.run_dir / "integration-preflight").exists())
+
+    def test_approved_fast_forward_checks_target_checkout_when_called_from_linked_worktree(self):
+        linked = self.root / "linked"
+        self.git("-C", str(self.repo), "worktree", "add", "--detach", str(linked), self.head)
+        (self.repo / "untracked.txt").write_text("preserve target work\n")
+        result = subprocess.run([sys.executable, str(CLI), "--repo", str(linked),
+                                 "--target", "main", "--run-dir", str(self.run_dir),
+                                 "--candidate", "orch/task-1", "--approved-instruction", "Merge this candidate."],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("clean checkout", result.stderr)
+        self.assertFalse((self.run_dir / "integration-preflight").exists())
+        self.assertEqual((self.repo / "untracked.txt").read_text(), "preserve target work\n")
+
     def test_managed_capture_expansion_accepts_real_worker_bundle(self):
         bundle = SKILL_DIR / "tests/fixtures/integration-preflight/real-worker-capture.tar"
 

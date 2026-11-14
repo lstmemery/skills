@@ -45,6 +45,47 @@ class CleanupStaleTest(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, json.dumps({"finish_complete": True}), "")
         return run
 
+    def test_settled_workspace_without_provider_lease_is_discovered_and_closable(self):
+        self.store.release("lease-a")
+        commands = []
+        with patch("herdr_jobs.cleanup.subprocess.run", side_effect=self.mock_live_and_finish(commands)):
+            report = cleanup_stale(self.args, env={}, admission_dir=self.root / "admission")
+        self.assertEqual(report["actions"][0]["workspace_ids"], ["w1"])
+        with patch("herdr_jobs.cleanup.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "{}", "")):
+            result = close_workspace("w1", env={}, runs_root=self.runs,
+                                     admission_dir=self.root / "admission")
+        self.assertTrue(result["closed"])
+        self.assertTrue(json.loads((self.run / "state.json").read_text())["jobs"][0]["workspace_closed"])
+
+    def test_settled_pane_with_a_live_worker_stays_open(self):
+        self.store.release("lease-a")
+        self.state["jobs"][0]["pane_id"] = "w1:p1"
+        (self.run / "state.json").write_text(json.dumps(self.state))
+        commands = []
+        def live(argv, **kwargs):
+            commands.append(argv)
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"result": {"agent_status": "working"}}), "")
+        with self.assertRaisesRegex(JobError, "active or unverified"):
+            close_workspace("w1", env={}, runs_root=self.runs,
+                            admission_dir=self.root / "admission", run_command=live)
+        self.assertFalse(any("close" in command for command in commands))
+
+    def test_cleanup_closes_verified_idle_pane_after_lease_release(self):
+        self.store.release("lease-a")
+        self.state["jobs"][0]["pane_id"] = "w1:p1"
+        (self.run / "state.json").write_text(json.dumps(self.state))
+        self.args.apply = True
+        def terminal(argv, **kwargs):
+            if argv[1:3] == ["workspace", "list"]:
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"result": {"workspaces": [{"workspace_id": "w1"}]}}), "")
+            if argv[1:3] == ["agent", "get"]:
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"result": {"agent_status": "idle"}}), "")
+            return subprocess.CompletedProcess(argv, 0, "fixture$ ", "")
+        with patch("herdr_jobs.cleanup.subprocess.run", side_effect=terminal):
+            result = cleanup_stale(self.args, env={}, admission_dir=self.root / "admission")
+        self.assertTrue(result["complete"])
+        self.assertTrue(result["finished"][0]["closed"][0]["closed"])
+
     def test_lease_bound_run_uses_finish_path_before_workspace_close(self):
         commands = []
         with patch("herdr_jobs.cleanup.subprocess.run", side_effect=self.mock_live_and_finish(commands)):

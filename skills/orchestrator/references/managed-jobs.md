@@ -50,10 +50,21 @@ reconcile a refused lease through its owning run.
 Do not use raw `herdr workspace close` for lease-bound panes; use this command
 or `finish --run-dir RUN_DIR` so admission capacity is reconciled first. The
 `close-workspace` guard refuses a workspace with a held managed lease and names
-the run directory. It also refuses an unclosed managed workspace whose slot was
-already released. The coordinator's `finish-task.py` cleanup helper uses this
-same guard. For managed jobs, use `herdr-jobs.py finish`; ordinary workspaces
-retain Herdr's existing close behavior.
+the run directory. Once every owner is settled, no effect is pending, and the
+run holds no provider lease, `close-workspace` can close the workspace directly;
+recorded panes must be terminal at a shell prompt. It records `workspace_closed`
+under the run lock. `cleanup-stale` also discovers these settled workspaces after
+lease release and proposes the same close action. Active and unverified workers
+stay open. Ordinary workspaces retain Herdr's existing close behavior.
+
+`finish` accepts a current verified `--host-contract` for cleanup after binding
+changes, while preserving the original launch binding and recording the cleanup
+binding digest. Session identity and model identity must still match. This path
+only observes, collects, cancels verified inactive attempts, and closes resources;
+`resume` and `add` still require the original launch binding. To cancel an inactive
+stale attempt without a receipt, use `finish --coordinator-disposition-override
+JOB_ID=cancelled --coordinator-override-reason "<user instruction/reason>"`.
+Unresolved effects and live or unverified workers remain blocked.
 
 If an owned worker workspace was closed externally, run `finish --run-dir
 RUN_DIR` with a positive observation budget to reconcile it, then inspect its
@@ -279,7 +290,7 @@ See the runnable [example manifest](../examples/manifest.json). UTF-8 JSON rejec
 | Record | Required fields | Optional fields |
 |---|---|---|
 | Manifest | `schema_version: 1`, `request_id: string`, `jobs: array` | `concurrency: integer`, `retry_override` |
-| Job | `job_id`, `name`, `task_kind`, `task_file`, `cwd`, `output_expectation`, `writes_repository: boolean` | `override`, `repository_worktree`, `worker_result`, `task_class`, `model_level`, `model_fallback`, `worker_mode`, `protected_paths`, `editable_paths`, `acceptance_tests`, `required_context`, `tracker_writes`, `local_lane`, `independent_validator`, `local_lane_scope`, `review_of`, `review_kind`, `prior_head`, `candidate_branch`, `structured_brief` |
+| Job | `job_id`, `name`, `task_kind`, `task_file`, `cwd`, `output_expectation`, `writes_repository: boolean` | `override`, `repository_worktree`, `repository_checkout`, `worker_result`, `task_class`, `model_level`, `model_fallback`, `worker_mode`, `protected_paths`, `editable_paths`, `acceptance_tests`, `required_context`, `tracker_writes`, `local_lane`, `independent_validator`, `local_lane_scope`, `review_of`, `review_kind`, `prior_head`, `candidate_branch`, `structured_brief` |
 | Override | `instruction: string` | `runtime: string`, `model: string`, `provider: string`, `effort: string` |
 | Worker result | `task_id`, `assignment_revision` | none |
 
@@ -539,16 +550,36 @@ Limits: 1–128 jobs, an expanded request of at most 8 MiB, and each final worke
 Every job must explicitly declare `writes_repository` as `true` or `false`.
 Existing manifests without this field are rejected; omission never means
 non-writer. Set it to `false` for jobs that do not write repository files. A
-repository-writing job sets it to `true`, must include `repository_worktree`,
+repository-writing job sets it to `true`, must include either `repository_worktree`
+or the approved `repository_checkout` record below,
 must declare at least one `editable_paths` entry, and must set `cwd` to that
 record's `path`. An empty or omitted editable scope is rejected during
 preparation, before launch. A record on a `false` job is rejected.
 An optional `candidate_branch` names the branch the writer will commit to; it
 must be a plain branch name that `git check-ref-format --branch` accepts
-and is rejected on a non-writer. A job with `candidate_branch` requires a
-structured worker brief, and a brief that declares a repository requires
-`candidate_branch`. Optional `structured_brief: true` requires a structured
+and is rejected on a non-writer. A JSON brief that declares a repository requires
+`candidate_branch`; prose tasks with a candidate branch need no JSON declaration.
+Optional `structured_brief: true` requires a structured
 worker brief on any job; see [pre-launch brief validation](workers.md#pre-launch-brief-validation).
+For a user-approved merge or other action in an existing checkout, use
+`repository_checkout` instead of a leased worktree:
+
+```json
+"writes_repository": true,
+"repository_checkout": {
+  "path": "/absolute/repository/checkout",
+  "base_commit": "<full current HEAD commit>",
+  "instruction": "<the user's instruction authorizing work in this checkout>"
+},
+"editable_paths": ["README.md"],
+"structured_brief": false
+```
+
+Set `cwd` to that checkout. Live preflight verifies the Git root, pinned HEAD,
+and clean tracked/untracked state before launch. Keep the task prose short and
+name the authorized merge and checks. This checkout is never removed by `finish`.
+The local model lane still requires its isolated leased worktree and validator.
+
 Produce a writer record with:
 
 ```sh
@@ -558,7 +589,11 @@ python3 scripts/lease-worktree.py acquire --repo <expected-repository> \
 
 Omit `--expected-base` only when the assignment does not pin a base. The record has
 `schema_version`, `path`, `lease_id`, `lease_holder`, `repo_root`,
-`git_common_dir`, and `base_commit`. A managed writer preflight confirms the
+`git_common_dir`, and `base_commit`. Acquisition always stores the primary checkout
+as `repo_root`, including when called from a linked worktree. Status and release
+resolve legacy temporary roots through the worktree's verified Git common directory;
+list reports broken neighbours as issue rows while healthy leases remain usable.
+A managed writer preflight confirms the
 current Treehouse lease ID and holder, then verifies that the canonical cwd is a
 registered linked worktree of the recorded repository and that `HEAD` still
 matches `base_commit`. It does this before the first pane is created and while

@@ -16,7 +16,7 @@ MANAGED_JOBS = SCRIPTS / "herdr-jobs.py"
 sys.path.insert(0, str(SCRIPTS))
 
 from herdr_jobs.records import JobError, repository_worktree_record
-from herdr_jobs.worktrees import release_local_lease, status_local_lease, verify_repository_worktree
+from herdr_jobs.worktrees import acquire, list_local_leases, release_local_lease, status_local_lease, verify_repository_worktree
 
 
 class GitWorktreeLeaseTest(unittest.TestCase):
@@ -51,6 +51,41 @@ class GitWorktreeLeaseTest(unittest.TestCase):
         environment["PATH"] = f"{Path(shutil.which('git')).parent}:/usr/bin:/bin"
         return subprocess.run(command, cwd=self.root, env=environment,
                               capture_output=True, text=True, timeout=15)
+
+    def test_nested_acquisition_survives_parent_release_and_legacy_missing_root(self):
+        with patch.dict(os.environ, {"HOME": str(self.home)}):
+            parent = acquire(self.repo, "parent")
+            child = acquire(parent["path"], "child")
+            self.assertEqual(child["repo_root"], str(self.repo.resolve()))
+            # Reproduce a pre-fix marker, then remove its temporary repository root.
+            marker = Path(self.git("-C", child["path"], "rev-parse", "--absolute-git-dir")) / "orchestrator-lease.json"
+            child["repo_root"] = parent["path"]
+            marker.write_text(json.dumps(child))
+            self.assertTrue(release_local_lease(parent["lease_id"], "test", "settled")["released"])
+            self.assertEqual(list_local_leases()[0]["lease_id"], child["lease_id"])
+            self.assertFalse(status_local_lease(child["lease_id"])["dirty"])
+            self.assertTrue(release_local_lease(child["lease_id"], "test", "settled")["released"])
+
+    def test_corrupt_neighbour_is_reported_without_blocking_healthy_lease(self):
+        with patch.dict(os.environ, {"HOME": str(self.home)}):
+            healthy = acquire(self.repo, "healthy")
+            broken = acquire(self.repo, "broken")
+            marker = Path(self.git("-C", broken["path"], "rev-parse", "--absolute-git-dir")) / "orchestrator-lease.json"
+            marker.write_text("{broken")
+            rows = list_local_leases()
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(any(row.get("status") == "unavailable" and row["path"] == broken["path"] for row in rows))
+            self.assertFalse(status_local_lease(healthy["lease_id"])["dirty"])
+            self.assertTrue(release_local_lease(healthy["lease_id"], "test", "finished")["released"])
+            self.assertTrue(Path(broken["path"]).exists())
+
+    def test_missing_registered_neighbour_does_not_block_healthy_lease(self):
+        with patch.dict(os.environ, {"HOME": str(self.home)}):
+            healthy = acquire(self.repo, "healthy")
+            missing = acquire(self.repo, "missing")
+            shutil.rmtree(missing["path"])
+            self.assertFalse(status_local_lease(healthy["lease_id"])["dirty"])
+            self.assertTrue(release_local_lease(healthy["lease_id"], "test", "finished")["released"])
 
     def test_acquire_creates_detached_worktree_and_emits_herdr_record(self):
         result = self.acquire(self.base)
@@ -294,6 +329,24 @@ class GitWorktreeLeaseTest(unittest.TestCase):
         self.assertEqual(released["release"]["why"], "first reason")
         self.assertTrue(repeated["already_released"])
         self.assertEqual(repeated["release"], released["release"])
+
+    def test_approved_checkout_merge_task_previews_without_json_worker_brief(self):
+        task = self.root / "merge.md"
+        task.write_text("objective: Merge the approved candidate into main.\n1. Check the tree is clean.\n2. Merge the approved commit.\n")
+        manifest = self.root / "merge.json"
+        manifest.write_text(json.dumps({"schema_version": 1, "request_id": "merge", "jobs": [{
+            "job_id": "merge", "name": "Approved merge", "task_kind": "ordinary",
+            "task_file": str(task), "cwd": str(self.repo), "output_expectation": "Merged commit.",
+            "writes_repository": True, "editable_paths": ["fixture.txt"], "candidate_branch": "main",
+            "structured_brief": False,
+            "repository_checkout": {"path": str(self.repo), "base_commit": self.base,
+                                    "instruction": "Merge the approved candidate into this main checkout."},
+            "override": {"runtime": "codex", "instruction": "Run this approved merge."}}]}))
+        result = subprocess.run([sys.executable, str(MANAGED_JOBS), "run", "--manifest", str(manifest),
+                                 "--policy", str(PACKAGE / "launch-policy.json"),
+                                 "--run-dir", str(self.root / "merge-run"), "--preview"],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_record_passes_managed_jobs_offline_preview(self):
         acquired = self.acquire(self.base)

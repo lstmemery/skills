@@ -211,10 +211,22 @@ def validate_writer_intent(job, label="job"):
     if type(job.get("writes_repository")) is not bool:
         invalid(f"{label}: writes_repository must be explicitly set to true or false")
     has_worktree = "repository_worktree" in job
-    if job["writes_repository"] and not has_worktree:
-        invalid(f"{label}: writes_repository=true requires repository_worktree")
-    if not job["writes_repository"] and has_worktree:
-        invalid(f"{label}: repository_worktree requires writes_repository=true")
+    has_checkout = "repository_checkout" in job
+    if has_worktree and has_checkout:
+        invalid(f"{label}: choose repository_worktree or repository_checkout")
+    if job["writes_repository"] and not (has_worktree or has_checkout):
+        invalid(f"{label}: writes_repository=true requires repository_worktree or an explicitly approved repository_checkout")
+    if not job["writes_repository"] and (has_worktree or has_checkout):
+        binding_name = "repository_worktree" if has_worktree else "repository_checkout"
+        invalid(f"{label}: {binding_name} requires writes_repository=true")
+    if has_checkout:
+        checkout = fields(job["repository_checkout"], ["path", "base_commit", "instruction"],
+                          label="repository_checkout")
+        if not Path(text(checkout["path"], "repository_checkout.path", 4096)).is_absolute():
+            invalid("repository_checkout.path must be absolute")
+        if not is_commit_id(checkout["base_commit"]):
+            invalid("repository_checkout.base_commit must be a full Git commit ID")
+        text(checkout["instruction"], "repository_checkout.instruction", 10000)
     return job["writes_repository"]
 
 
@@ -634,7 +646,7 @@ def ensure_local_lane_admitted(local_config, task_class, local_lane_scope, job_i
 JOB_REQUIRED_FIELDS = ("job_id", "name", "task_kind", "task_file", "cwd", "output_expectation",
                        "writes_repository")
 JOB_OPTIONAL_FIELDS = (
-    "override", "repository_worktree", "worker_result", "task_class",
+    "override", "repository_worktree", "repository_checkout", "worker_result", "task_class",
     "model_level", "model_fallback", "escalation", "worker_mode", "mode",
     "protected_paths", "editable_paths", "acceptance_tests", "required_context",
     "tracker_writes", "pi_lane", "local_lane", "independent_validator", "local_lane_scope",
@@ -672,14 +684,16 @@ def job_repository_binding(job, job_id, base):
     """
     cwd = absolute(job["cwd"], base)
     if job["writes_repository"]:
-        repository_worktree_record(job["repository_worktree"])
+        binding = job.get("repository_worktree", job.get("repository_checkout"))
+        if "repository_worktree" in job:
+            repository_worktree_record(binding)
         try:
             cwd = str(Path(cwd).resolve(strict=False))
-            recorded_path = str(Path(job["repository_worktree"]["path"]).resolve(strict=False))
+            recorded_path = str(Path(binding["path"]).resolve(strict=False))
         except (OSError, RuntimeError):
             invalid(f"{job_id}: repository worktree path cannot be canonicalized")
         if cwd != recorded_path:
-            invalid(f"{job_id}: cwd must equal repository_worktree.path")
+            invalid(f"{job_id}: cwd must equal repository_worktree.path or repository_checkout.path")
     if "candidate_branch" in job:
         if not job["writes_repository"]:
             invalid(f"{job_id}: candidate_branch requires writes_repository=true")
@@ -688,9 +702,6 @@ def job_repository_binding(job, job_id, base):
     if "structured_brief" in job:
         if type(job["structured_brief"]) is not bool:
             invalid(f"{job_id}: structured_brief must be true or false")
-        if not job["structured_brief"] and "candidate_branch" in job:
-            invalid(f"{job_id}: candidate_branch requires a structured brief; "
-                    "structured_brief cannot be false")
     return cwd
 
 
@@ -789,7 +800,7 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
                                          if actual_tuple["provider"] else None)
             if actual_tuple != expected_tuple:
                 invalid(f"{job_id}: local_lane requires the complete approved Pi/Qwen tuple in override")
-            if not job["writes_repository"]:
+            if not job["writes_repository"] or "repository_worktree" not in job:
                 invalid(f"{job_id}: local_lane requires a throwaway repository worktree")
             if not acceptance_tests:
                 invalid(f"{job_id}: local_lane requires named acceptance tests")

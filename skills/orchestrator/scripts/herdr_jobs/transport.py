@@ -17,7 +17,7 @@ from .records import (JobError, digest, fields, integer, load_json, parse_json, 
                       validate_writer_intent, version)
 from .admission import rate_limit_from_output
 from .retry import codex_retry_cli_args, validate_codex_retry_provider, validate_pi_project_settings
-from .worktrees import verify_repository_worktree
+from .worktrees import verify_repository_worktree, verify_repository_checkout
 from .model_ladder import billing_pool, provider_arguments, validate_provider_harness
 from .security import (ANSI_ESCAPE, contains_secret_material,
                        safe_cli_text as _safe_cli_text)
@@ -329,10 +329,9 @@ class NativeTransport:
                         old["phase"] == "ready" and old["pending_effect"] is None):
                     writer_checks.append(job)
         for job in writer_checks:
-            verify_repository_worktree(
-                job["repository_worktree"], job["cwd"],
-                lambda argv, cwd: command(argv, self.deadline, cwd=cwd),
-            )
+            verifier = verify_repository_checkout if "repository_checkout" in job else verify_repository_worktree
+            verifier(job.get("repository_checkout", job.get("repository_worktree")), job["cwd"],
+                     lambda argv, cwd: command(argv, self.deadline, cwd=cwd))
         available = []
         if planned:
             doctor = self.read([self.orchestrator, "doctor", "--json", "--compact"])

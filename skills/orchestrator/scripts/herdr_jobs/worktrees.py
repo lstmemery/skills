@@ -151,7 +151,7 @@ def _worktree_paths(output):
     for field in output.split(b"\0"):
         if field.startswith(b"worktree "):
             try:
-                paths.append(Path(field[len(b"worktree "):].decode("utf-8")).resolve(strict=True))
+                paths.append(Path(field[len(b"worktree "):].decode("utf-8")).resolve(strict=False))
             except (UnicodeError, OSError, RuntimeError):
                 unavailable("Git returned an invalid registered worktree path")
     return paths
@@ -252,6 +252,20 @@ def _lease_root():
     return root
 
 
+def _primary_checkout(worktree, run_command, expected_common=None):
+    git = shutil.which("git")
+    common = _canonical(_git_text(run_command, git, worktree, "rev-parse",
+                                  "--path-format=absolute", "--git-common-dir"), "Git common directory")
+    if expected_common is not None and common != _canonical(expected_common, "recorded Git common directory"):
+        unavailable("worktree does not belong to the recorded repository")
+    output = _call(run_command, [git, "-C", str(worktree), "worktree", "list", "--porcelain", "-z"],
+                   worktree, "Git worktree list")
+    first = output.split(b"\0", 1)[0]
+    if not first.startswith(b"worktree "):
+        unavailable("Git did not identify its primary checkout")
+    return _canonical(os.fsdecode(first[len(b"worktree "):]), "primary Git checkout")
+
+
 def _read_local_lease(marker, worktree, run_command):
     try:
         record = repository_worktree_record(load_json(marker, 16384))
@@ -265,14 +279,10 @@ def _read_local_lease(marker, worktree, run_command):
     recorded_path = _canonical(record["path"], "recorded worktree")
     if canonical_worktree != recorded_path:
         unavailable("local Git worktree lease marker names a different worktree")
-    repo_root, common_dir, _ = _git_identity(
-        canonical_worktree, _canonical(record["repo_root"], "expected repository"),
-        run_command, expected_common=record["git_common_dir"])
-    if (repo_root != _canonical(record["repo_root"], "expected repository")
-            or common_dir != _canonical(record["git_common_dir"], "recorded Git common directory")):
-        unavailable("local Git worktree lease marker does not match its repository")
+    primary = _primary_checkout(canonical_worktree, run_command, record["git_common_dir"])
+    _git_identity(canonical_worktree, primary, run_command, expected_common=record["git_common_dir"])
     _verify_git_lease_marker(record, canonical_worktree, run_command)
-    return record
+    return {**record, "repo_root": str(primary)}
 
 
 def _lease_metadata(record, marker, run_command):
@@ -393,7 +403,7 @@ def _dangling_gitfile(worktree):
     return not target.exists()
 
 
-def _active_local_lease_records(root, run_command):
+def _active_local_lease_records(root, run_command, *, lease_id=None, issues=None):
     if not root.exists():
         return []
     try:
@@ -404,13 +414,24 @@ def _active_local_lease_records(root, run_command):
     for worktree in worktrees:
         if not (worktree / ".git").exists() or _dangling_gitfile(worktree):
             continue
-        git_dir = _worktree_git_dir(worktree, run_command)
-        marker = git_dir / GIT_LEASE_MARKER
-        if not marker.exists():
-            continue
-        record = _read_local_lease(marker, worktree, run_command)
-        if record is not None:
-            records.append((record, marker))
+        discovered_id = None
+        try:
+            marker = _worktree_git_dir(worktree, run_command) / GIT_LEASE_MARKER
+            if not marker.exists():
+                continue
+            raw = load_json(marker, 16384)
+            discovered_id = raw.get("lease_id") if isinstance(raw, dict) else None
+            if lease_id is not None and discovered_id != lease_id:
+                continue
+            record = _read_local_lease(marker, worktree, run_command)
+            if record is not None:
+                records.append((record, marker))
+        except (JobError, OSError) as error:
+            if issues is not None:
+                issues.append({"lease_id": discovered_id, "path": str(worktree),
+                               "issue": str(error), "status": "unavailable"})
+            elif lease_id is None or discovered_id == lease_id:
+                raise
     return records
 
 
@@ -438,8 +459,15 @@ def list_local_leases(*, run_command=None):
     """List verified active local Git worktree leases under the current home."""
     run_command = run_command or _run_command
     root = _lease_root()
-    return [_lease_metadata(record, marker, run_command)
-            for record, marker in _active_local_lease_records(root, run_command)]
+    issues = []
+    leases = []
+    for record, marker in _active_local_lease_records(root, run_command, issues=issues):
+        try:
+            leases.append(_lease_metadata(record, marker, run_command))
+        except (JobError, OSError) as error:
+            issues.append({"lease_id": record["lease_id"], "path": record["path"],
+                           "issue": str(error), "status": "unavailable"})
+    return leases + issues
 
 
 def status_local_lease(lease_id, *, run_command=None):
@@ -448,7 +476,7 @@ def status_local_lease(lease_id, *, run_command=None):
     if not isinstance(lease_id, str) or not GIT_LEASE_ID.fullmatch(lease_id):
         raise JobError("invalid_input", "lease ID must be a local Git worktree lease ID")
     root = _lease_root()
-    for record, marker in _active_local_lease_records(root, run_command):
+    for record, marker in _active_local_lease_records(root, run_command, lease_id=lease_id):
         if record["lease_id"] == lease_id:
             return _lease_metadata(record, marker, run_command)
     history = _load_lease_history(root / GIT_LEASE_HISTORY)
@@ -486,7 +514,7 @@ def release_local_lease(lease_id, who, why, *, force=False, run_command=None):
                     "release": prior_release}
 
         found = next(((record, marker) for record, marker
-                      in _active_local_lease_records(root, run_command)
+                      in _active_local_lease_records(root, run_command, lease_id=lease_id)
                       if record["lease_id"] == lease_id), None)
         if found is None:
             if prior_release is not None:
@@ -542,6 +570,25 @@ def release_local_lease(lease_id, who, why, *, force=False, run_command=None):
                 "release": release_record}
     finally:
         os.close(descriptor)
+
+
+def verify_repository_checkout(record, cwd, run_command):
+    """Verify an explicitly authorized existing checkout without allocating a lease."""
+    checkout = _canonical(record["path"], "approved checkout")
+    if checkout != _canonical(cwd, "writer cwd"):
+        unavailable("writer cwd does not match the approved checkout")
+    git = shutil.which("git")
+    actual = _canonical(_git_text(run_command, git, checkout, "rev-parse", "--show-toplevel"), "Git checkout")
+    if actual != checkout:
+        unavailable("approved checkout must name the Git working tree root")
+    head = _git_text(run_command, git, checkout, "rev-parse", "HEAD")
+    if head.lower() != record["base_commit"].lower():
+        unavailable("approved checkout HEAD no longer matches its recorded base commit")
+    dirty = _call(run_command, [git, "-C", str(checkout), "status", "--porcelain", "--untracked-files=all"],
+                  checkout, "approved checkout status")
+    if dirty.strip():
+        unavailable("approved checkout has uncommitted changes")
+    return record
 
 
 def verify_repository_worktree(record, cwd, run_command, treehouse="treehouse"):
@@ -628,7 +675,7 @@ def acquire(repo, holder, expected_base=None, *, run_command=_run_command):
         repo_root, worktree_common, actual_base = _git_identity(
             worktree, repo_hint, run_command, expected_base=base)
         record = {"schema_version": 1, "path": str(worktree), "lease_id": lease_id,
-                  "lease_holder": holder, "repo_root": str(repo_root),
+                  "lease_holder": holder, "repo_root": str(_primary_checkout(worktree, run_command)),
                   "git_common_dir": str(worktree_common), "base_commit": actual_base}
         _write_git_lease_marker(record, worktree, run_command)
         _verify_git_lease_marker(record, worktree, run_command)
