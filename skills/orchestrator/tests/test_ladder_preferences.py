@@ -13,6 +13,17 @@ from herdr_jobs.records import prepare
 
 
 class LadderPreferencesTest(unittest.TestCase):
+    def test_named_luna_preference_remains_pinned_outside_ladder(self):
+        preferences = (PACKAGE / "PREFERENCES.md").read_text()
+        luna_guidance = next(
+            paragraph for paragraph in preferences.split("\n- ")
+            if paragraph.startswith('"Luna agents"')
+        )
+        guidance = " ".join(luna_guidance.split())
+        self.assertIn("Codex `gpt-6-luna` at max effort", guidance)
+        self.assertIn("pinned independently of the integer ladder", guidance)
+        self.assertIn("Never translate this request into Terra medium or a Claude fallback", guidance)
+
     def test_named_luna_max_request_remains_explicit_outside_ladder(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
