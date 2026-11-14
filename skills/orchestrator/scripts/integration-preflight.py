@@ -565,6 +565,20 @@ def write_report(run_dir, report):
     return output_path
 
 
+def check_clean_checkouts(repo, target_ref):
+    """Include the target branch's checkout when invoked from another worktree."""
+    checkouts = {repo}
+    current = None
+    for field in git(repo, "worktree", "list", "--porcelain", "-z").stdout.split("\0"):
+        if field.startswith("worktree "):
+            current = Path(field.removeprefix("worktree "))
+        elif field == "branch " + target_ref and current is not None:
+            checkouts.add(current)
+    for checkout in checkouts:
+        if git(checkout, "status", "--porcelain", "--untracked-files=all").stdout.strip():
+            raise PreflightError("approved fast-forward requires a clean checkout, including the target worktree")
+
+
 def approved_fast_forward(args, repo, run_dir, target_ref, target_head):
     """Record a directly approved fast-forward after checking current Git state."""
     if not args.approved_instruction.strip():
@@ -574,8 +588,7 @@ def approved_fast_forward(args, repo, run_dir, target_ref, target_head):
     branch, head = resolve_candidate(repo, args.candidate[0])
     if head == target_head or not is_ancestor(repo, target_head, head):
         raise PreflightError("approved fast-forward requires a new candidate with no target divergence")
-    if git(repo, "status", "--porcelain", "--untracked-files=all").stdout.strip():
-        raise PreflightError("approved fast-forward requires a clean checkout")
+    check_clean_checkouts(repo, target_ref)
     checked = git(repo, "diff", "--check", target_head, head, check=False)
     if checked.returncode:
         raise PreflightError("candidate failed git diff --check")
@@ -595,8 +608,7 @@ def approved_fast_forward(args, repo, run_dir, target_ref, target_head):
         raise PreflightError("approved fast-forward secret screening refused; inspect with the code-review capture tool") from error
     if resolve_commit(repo, target_ref) != target_head or resolve_candidate(repo, args.candidate[0]) != (branch, head):
         raise PreflightError("target or candidate moved during approved fast-forward preflight")
-    if git(repo, "status", "--porcelain", "--untracked-files=all").stdout.strip():
-        raise PreflightError("checkout changed during approved fast-forward preflight")
+    check_clean_checkouts(repo, target_ref)
     report = {"schema_version": 1, "outcome": "ready", "repo": str(repo),
               "target_branch": args.target, "target_head": target_head,
               "target_head_after_check": target_head,

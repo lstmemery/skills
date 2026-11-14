@@ -124,6 +124,19 @@ class IntegrationPreflightTests(unittest.TestCase):
         self.assertIn("no target divergence", divergent.stderr)
         self.assertFalse((self.run_dir / "integration-preflight").exists())
 
+    def test_approved_fast_forward_checks_target_checkout_when_called_from_linked_worktree(self):
+        linked = self.root / "linked"
+        self.git("-C", str(self.repo), "worktree", "add", "--detach", str(linked), self.head)
+        (self.repo / "untracked.txt").write_text("preserve target work\n")
+        result = subprocess.run([sys.executable, str(CLI), "--repo", str(linked),
+                                 "--target", "main", "--run-dir", str(self.run_dir),
+                                 "--candidate", "orch/task-1", "--approved-instruction", "Merge this candidate."],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("clean checkout", result.stderr)
+        self.assertFalse((self.run_dir / "integration-preflight").exists())
+        self.assertEqual((self.repo / "untracked.txt").read_text(), "preserve target work\n")
+
     def test_managed_capture_expansion_accepts_real_worker_bundle(self):
         bundle = SKILL_DIR / "tests/fixtures/integration-preflight/real-worker-capture.tar"
 

@@ -652,8 +652,8 @@ python3 scripts/integration-preflight.py --repo /absolute/repo --target main \
   --approved-instruction '<the user instruction authorizing this merge>'
 ```
 
-This path requires exactly one candidate, no target divergence, a clean checkout,
-a passing `git diff --check`, secret screening of changed candidate content, and
+This path requires exactly one candidate, no target divergence, clean invocation
+and target-branch checkouts, a passing `git diff --check`, secret screening of changed candidate content, and
 stable target/candidate refs. It records skipped review and checkout-matrix checks
 in its report. It performs no merge. Divergent and multi-candidate batches continue
 through the full evidence and checkout checks. Approval must come from the user;
