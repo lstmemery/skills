@@ -232,7 +232,11 @@ managed start. It refuses relative or `..` paths, a missing path, the
 orchestrator root itself, and anything that resolves outside
 `/home/deadhand/.local/share/orchestrator/` (including symlinks out of it).
 Already trusted directories need no rewrite or backup. Create the directory
-first; it never adds ancestor, sibling, or repository-root trust.
+first; it never adds ancestor, sibling, or repository-root trust. With
+`--runtime all` the Codex config is written first and the Claude config second,
+each under its own lock. If the second fails, the command exits non-zero after
+the first was already updated; fix the reported cause and rerun, which is
+idempotent.
 
 Inspect stale scoped trust entries with:
 
@@ -246,8 +250,8 @@ python3 scripts/herdr-jobs.py prune-codex-trust --config TEMP_CODEX_HOME/config.
 Only trust entries under `/home/deadhand/.local/share/orchestrator/` whose paths
 no longer exist qualify; `--runs-before YYYY-MM-DD` also qualifies existing
 `runs/<date>/` directories dated before that day (worktrees are never pruned
-while they exist, so remove finished worktrees first). Existing paths, dangling symlinks, sibling roots,
-parent traversals, and unrelated project keys are preserved. The default dry-run
+while they exist, so remove finished worktrees first). Other existing paths,
+dangling symlinks, sibling roots, parent traversals, and unrelated project keys are preserved. The default dry-run
 does not write a lock, config, or backup. `--apply` opts into removal under the
 same lock/backup/atomic-replacement protocol. Review a dry-run report before
 each `--apply`; applying to the live `~/.codex` or `~/.claude.json` is an
