@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import subprocess
 import sys
 
 from .admission import AdmissionStore
-from .records import JobError
+from .records import JobError, save, run_lock
 
 
 def _json_command(argv):
@@ -43,14 +44,16 @@ def _managed_runs(root, leases):
         if not isinstance(jobs, list):
             continue
         matching = [job for job in jobs if isinstance(job, dict)
-                    and job.get("admission_lease_id") in lease_ids
-                    and job.get("admission_acquired") is True
-                    and job.get("settled") is True]
+                    and job.get("settled") is True
+                    and ((job.get("admission_lease_id") in lease_ids
+                          and job.get("admission_acquired") is True)
+                         or (job.get("workspace_id") and job.get("workspace_closed") is not True))]
         if matching:
             request = state.get("request")
             found.append({"run_dir": str(state_path.parent),
                           "request_id": request.get("request_id") if isinstance(request, dict) else None,
-                          "lease_ids": sorted({job["admission_lease_id"] for job in matching}),
+                          "lease_ids": sorted({job["admission_lease_id"] for job in matching
+                                               if job.get("admission_lease_id") in lease_ids}),
                           "workspace_ids": sorted({job.get("workspace_id") for job in matching
                                                     if isinstance(job.get("workspace_id"), str)}),
                           "jobs": [job.get("spec", {}).get("job_id") for job in matching]})
@@ -102,13 +105,13 @@ def _reconciliation_evidence(lease, *, herdr, run_command):
     except (ValueError, AttributeError):
         return None
     status = agent_record.get("agent_status") if isinstance(agent_record, dict) else None
-    if status not in ("done", "error"):
+    if status not in ("idle", "done", "error"):
         return None
     pane = run_command([herdr, "pane", "read", pane_id, "--source", "recent-unwrapped", "--lines", "40"],
                        capture_output=True, text=True, check=False)
     if pane.returncode:
         return None
-    if not re.search(r"(?:^|\n)(?:[^\n]*[$#>%])\s*$", pane.stdout):
+    if not re.search(r"(?:^|\n)(?:[^\n]*[$#>%])[^\S\n]*\Z", pane.stdout.rstrip()):
         return None
     return f"Herdr agent {pane_id} is {status} and its recent pane output ends at a shell prompt."
 
@@ -150,9 +153,14 @@ def cleanup_stale(args, *, env=None, herdr="herdr", admission_dir=None):
         live_workspaces = [value for value in run["workspace_ids"] if value in open_ids]
         if own_workspace in live_workspaces:
             actions.append({**run, "action": "refuse", "reason": "run includes the coordinator workspace"})
+        elif live_workspaces and any(lease.get("run_id") == run["request_id"]
+                                     and lease["lease_id"] not in run["lease_ids"] for lease in leases):
+            actions.append({**run, "action": "refuse", "reason": "run has an unmapped provider lease"})
+        elif live_workspaces and not run["lease_ids"]:
+            actions.append({**run, "workspace_ids": live_workspaces, "action": "close_workspace"})
         elif live_workspaces:
             actions.append({**run, "action": "finish"})
-        else:
+        elif run["lease_ids"]:
             actions.append({**run, "action": "finish", "reason": "workspace already absent; finish reconciles by run state"})
     mapped = {lease_id for run in runs for lease_id in run["lease_ids"]}
     active_ids = _active_lease_ids(root, leases)
@@ -181,6 +189,16 @@ def cleanup_stale(args, *, env=None, herdr="herdr", admission_dir=None):
         return result
     finished = []
     for action in actions:
+        if action["action"] == "close_workspace":
+            try:
+                closed = [close_workspace(workspace_id, env=env, herdr=herdr, runs_root=root,
+                                          admission_dir=admission_dir)
+                          for workspace_id in action["workspace_ids"]]
+                finished.append({"run_dir": action["run_dir"], "closed": closed})
+            except JobError as error:
+                finished.append({"run_dir": action["run_dir"], "finished": False, "issue": str(error)})
+                result["complete"] = False
+            continue
         if action["action"] != "finish":
             finished.append({"run_dir": action["run_dir"], "finished": False,
                              "issue": action.get("reason", "refused")})
@@ -232,15 +250,35 @@ def close_workspace(workspace_id, *, env=None, herdr="herdr", runs_root=None,
     root = Path(runs_root or (Path.home() / ".local/share/orchestrator/runs")).expanduser()
     leases = AdmissionStore(admission_dir or (Path.home() / ".local/state/orchestrator")).status()["leases"]
     active_ids = {item["lease_id"] for item in leases}
-    for state_path, state in _run_states(root):
-        jobs = state.get("jobs", [])
-        for job in jobs:
-            if (isinstance(job, dict) and job.get("workspace_id") == workspace_id
-                    and (job.get("admission_lease_id") in active_ids
-                         or job.get("workspace_closed") is not True)):
-                raise JobError("decision_needed", f"workspace is owned by a managed job; finish run directory {state_path.parent} or use cleanup-stale")
-    completed = run_command([herdr, "workspace", "close", workspace_id],
-                             capture_output=True, text=True, check=False, timeout=30)
-    if completed.returncode:
-        raise JobError("unavailable_capability", completed.stderr.strip() or completed.stdout.strip())
+    with ExitStack() as locks:
+        owned = []
+        for state_path, discovered in _run_states(root):
+            if not any(isinstance(job, dict) and job.get("workspace_id") == workspace_id
+                       for job in discovered.get("jobs", [])):
+                continue
+            locks.enter_context(run_lock(state_path.parent))
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            request_id = state.get("request", {}).get("request_id")
+            if request_id and any(lease.get("run_id") == request_id for lease in leases):
+                raise JobError("decision_needed", f"run still holds a provider lease; finish run directory {state_path.parent}")
+            for job in state.get("jobs", []):
+                if not isinstance(job, dict) or job.get("workspace_id") != workspace_id:
+                    continue
+                if (job.get("admission_lease_id") in active_ids or job.get("settled") is not True
+                        or job.get("pending_effect") is not None):
+                    raise JobError("decision_needed", f"workspace is owned by a managed job; finish run directory {state_path.parent} or use cleanup-stale")
+                if job.get("pane_id") and _reconciliation_evidence(
+                        {"pending_effect": {"pane_id": job["pane_id"]}}, herdr=herdr,
+                        run_command=run_command) is None:
+                    raise JobError("decision_needed", "cannot close a settled workspace with an active or unverified worker")
+            owned.append((state_path, state))
+        completed = run_command([herdr, "workspace", "close", workspace_id],
+                                 capture_output=True, text=True, check=False, timeout=30)
+        if completed.returncode:
+            raise JobError("unavailable_capability", completed.stderr.strip() or completed.stdout.strip())
+        for state_path, state in owned:
+            for job in state.get("jobs", []):
+                if isinstance(job, dict) and job.get("workspace_id") == workspace_id:
+                    job["workspace_closed"] = True
+            save(state_path, state)
     return {"closed": True, "workspace_id": workspace_id}

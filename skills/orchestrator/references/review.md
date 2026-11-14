@@ -639,3 +639,22 @@ panes. **Recovery:** retain artifacts, report viewer gaps, and preserve the gate
 
 Reference: [reviewr](https://github.com/persiyanov/herdr-reviewr). The installed
 version is authoritative for exact flags and capabilities.
+
+
+### Directly approved single fast-forward
+
+When the user has explicitly approved one candidate, the preflight can record
+that instruction without requiring a worker roster or another review bundle:
+
+```sh
+python3 scripts/integration-preflight.py --repo /absolute/repo --target main \
+  --run-dir /absolute/run --candidate 'branch=<full-approved-commit>' \
+  --approved-instruction '<the user instruction authorizing this merge>'
+```
+
+This path requires exactly one candidate, no target divergence, a clean checkout,
+a passing `git diff --check`, secret screening of changed candidate content, and
+stable target/candidate refs. It records skipped review and checkout-matrix checks
+in its report. It performs no merge. Divergent and multi-candidate batches continue
+through the full evidence and checkout checks. Approval must come from the user;
+a worker result or a desire to avoid a failed check is not approval.

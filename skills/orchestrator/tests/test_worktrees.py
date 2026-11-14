@@ -174,6 +174,24 @@ class WorktreeAllocationTest(unittest.TestCase):
         adapter.raw = raw
         return adapter
 
+    def test_approved_checkout_preflight_accepts_clean_base_and_refuses_dirty_or_moved_head(self):
+        repo, _, base = self.git_fixture()
+        record = {"path": str(repo), "base_commit": base,
+                  "instruction": "Merge the approved candidate in this checkout."}
+        job = {"job_id": "merge", "cwd": str(repo), "kind": "codex", "model": None,
+               "writes_repository": True, "repository_checkout": record,
+               "route": {"mode": "agent", "runtime": "codex"}}
+        adapter = self.writer_adapter()
+        self.assertEqual(adapter.preflight({"jobs": [job]})["session_id"], "fixture-socket")
+        (repo / "new.txt").write_text("keep my untracked work\n")
+        with self.assertRaisesRegex(JobError, "uncommitted changes"):
+            adapter.preflight({"jobs": [job]})
+        self.git("-C", str(repo), "add", "new.txt")
+        self.git("-C", str(repo), "commit", "-qm", "new work")
+        with self.assertRaisesRegex(JobError, "recorded base commit"):
+            adapter.preflight({"jobs": [job]})
+        self.assertEqual((repo / "new.txt").read_text(), "keep my untracked work\n")
+
     def test_managed_writer_rejects_main_checkout_before_launch(self):
         repo, _, base = self.git_fixture()
         record = self.repository_worktree_record(repo, repo, base)

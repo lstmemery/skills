@@ -330,9 +330,6 @@ class WorkerBriefCommandTest(unittest.TestCase):
             "unknown job field": (self.record(), {"surprise": True}, "surprise"),
             "structured_brief not boolean": (self.record(), {"structured_brief": "yes"},
                                              "structured_brief must be true or false"),
-            "legacy flag with candidate branch": (
-                record, dict(job, structured_brief=False),
-                "structured_brief cannot be false"),
         }
         for name, (case_record, case_job, message) in cases.items():
             with self.subTest(name):
@@ -444,7 +441,7 @@ class WorkerBriefLaunchTest(unittest.TestCase):
     def test_copied_brief_core_without_declaration_is_refused(self):
         copied = ("task_id: \"other-task\"\nassignment_revision: 1\nworker_mode: literal\n"
                   "objective: \"Copied from another assignment.\"\n")
-        self.assert_refused(copied, "no ```json worker-brief declaration")
+        self.assert_refused(copied, "no ```json worker-brief declaration", structured_brief=True)
 
     def test_markdown_formatting_cannot_hide_leftovers_or_duplicates(self):
         instruction = "Run the fixture checks and record their exit codes in checks.txt."
@@ -491,7 +488,7 @@ class WorkerBriefLaunchTest(unittest.TestCase):
     def test_formatted_copied_identity_cannot_downgrade_to_legacy_prose(self):
         for prefix in ("`task_id`", "1. task_id", "- **task_id**"):
             with self.subTest(prefix=prefix):
-                self.assert_refused(prefix + ": copied-task\n", "no ```json worker-brief declaration")
+                self.assert_refused(prefix + ": copied-task\n", "no ```json worker-brief declaration", structured_brief=True)
 
     def test_unsupported_declaration_fences_cannot_downgrade_to_legacy_prose(self):
         for opening in ("```JSON worker-brief", "```json worker-brief extra",
@@ -664,7 +661,7 @@ class WorkerBriefLaunchTest(unittest.TestCase):
                   "Write only /old/run/tasks/other-task-from-last-run.\n")
         _, changes = self.repository_job()
         self.assert_refused(copied, "the assignment requires a structured brief",
-                            **changes, candidate_branch="fix/1267-brief")
+                            **changes, candidate_branch="fix/1267-brief", structured_brief=True)
         self.assert_refused(copied, "no ```json worker-brief declaration", structured_brief=True)
         self.assert_refused("Implement the fixture change.\n", "requires a structured brief",
                             structured_brief=True)
@@ -675,14 +672,16 @@ class WorkerBriefLaunchTest(unittest.TestCase):
             code, result = self.call(operation, preview=True)
             self.assertEqual(code, 0, result)
 
-    def test_explicit_legacy_flag_keeps_prose_launch_but_not_with_a_candidate_branch(self):
+    def test_prose_candidate_branch_does_not_require_structured_brief(self):
         self.use_brief("Implement the fixture change.\n", **self.identity(), structured_brief=False)
         code, result = self.call(preview=True)
         self.assertEqual(code, 0, result)
         record, changes = self.repository_job()
+        self.use_brief("objective: Implement the approved fixture change.\n", **self.identity(),
+                       **changes, candidate_branch="fix/1267-brief", structured_brief=False)
+        code, result = self.call(preview=True)
+        self.assertEqual(code, 0, result)
         cases = {
-            "legacy with candidate branch": ({**changes, "candidate_branch": "fix/1267-brief",
-                                              "structured_brief": False}, "structured_brief cannot be false"),
             "not boolean": ({"structured_brief": "yes"}, "structured_brief must be true or false"),
         }
         for name, (job_changes, message) in cases.items():

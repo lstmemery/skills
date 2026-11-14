@@ -54,28 +54,26 @@ side is right.
 - **Managed and native dispatch.** `herdr-jobs.py run`/`add` (including
   `--preview`) and `native-dispatch.py` check every task file before any run
   state, lease, or transport effect. A task must carry a valid declaration
-  when its job sets `structured_brief: true` or `candidate_branch`, or when
-  the task text has a declaration or apparent declaration fence, a
-  `task_id:`/`assignment_revision:` line (including Markdown formatting),
-  or the generated worker result-record heading. The job fields are the
-  authority: the task text cannot lift them, so a copied prose brief on such a
-  job is refused. Use `structured_brief: true` to require this contract on a job.
+  when its job sets `structured_brief: true` or when the task text contains a
+  declaration or apparent declaration fence. Prose labels and result-schema
+  headings do not opt a simple task into the JSON schema. The job fields are
+  the authority for an opted-in declaration. Use `structured_brief: true` to require this contract on a job.
   The declaration must match the manifest job: `task_id`/`assignment_revision` equal `worker_result`
   (or `job_id` and revision 1 without it); `worker_mode`, `cwd`, and
   `scope.editable` equal the job's values; `scope.protected` covers every
   default and job protected path, including acceptance tests;
   `output_directory` is `managed`. A repository writer declares `repository`
-  matching `repository_worktree` (`path`, `repo_root`, `base_commit`) and the
+  matching `repository_worktree` (`path`, `repo_root`, `base_commit`), or
+  `repository_checkout` (`path` as both repo and worktree, `base_commit`), and the
   job's `candidate_branch`; a missing `candidate_branch` is a failure because
   the branch cannot be verified. Non-writers declare `repository: null`.
   Generated review briefs are exempt.
-- **Legacy prose compatibility.** A job without `structured_brief: true` or
-  `candidate_branch` whose task text has none of the markers above launches
-  under the legacy prose contract, unchecked. Existing manifests and their
-  acceptance suites dispatch prose briefs on `worker_result` and repository
-  writer jobs; requiring a declaration for every such job would refuse all of
-  them. `structured_brief: false` states the legacy choice explicitly and is
-  invalid with `candidate_branch`.
+- **Prose tasks.** A job without `structured_brief: true` or a declaration
+  fence launches using its manifest identity and path scope. This includes
+  repository writers and jobs with `candidate_branch`. `structured_brief: false`
+  makes that choice explicit; it cannot disable validation of a JSON declaration
+  that is present in the task. The generated managed prompt supplies the output
+  contract, so a short literal task needs no duplicated JSON block.
 - **Direct launches.** Run
   `python3 scripts/worker-records.py check-brief --worker-brief --run-dir "$RUN_DIR" [--manifest MANIFEST.json --job-id JOB_ID] BRIEF.md`.
   `--worker-brief` needs an assignment authority: `--run-dir`, or

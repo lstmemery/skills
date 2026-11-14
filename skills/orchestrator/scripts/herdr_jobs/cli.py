@@ -344,7 +344,7 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed"):
             if not exists:
                 engine.initialize(request, capabilities, binding_path)
             else:
-                engine.bind(capabilities)
+                engine.bind(capabilities, cleanup_only=args.operation == "finish")
                 if args.operation == "add":
                     engine.append_jobs(request, capabilities)
             if args.operation == "continue":

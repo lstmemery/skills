@@ -20,6 +20,12 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+REVIEW_SCRIPTS = SCRIPTS_DIR.parents[1] / "code-review" / "scripts"
+sys.path.insert(0, str(REVIEW_SCRIPTS))
+from capture_common import Failure
+from capture_payloads import PayloadInventory
+from capture_secrets import SecretGate
+
 from herdr_jobs import checkout_preflight, review_evidence
 from herdr_jobs.managed_preflight import materialize_runs
 # Keep historical parser imports available to callers; the domain owns their rules.
@@ -138,6 +144,8 @@ def parse_args(argv=None):
         metavar="TASK[:REASON]",
         help="explicitly defer one discovered task from this integration batch",
     )
+    parser.add_argument("--approved-instruction",
+                        help="explicit user instruction authorizing this single fast-forward; records approval and skips review/matrix gates")
     return parser.parse_args(argv)
 
 
@@ -557,6 +565,52 @@ def write_report(run_dir, report):
     return output_path
 
 
+def approved_fast_forward(args, repo, run_dir, target_ref, target_head):
+    """Record a directly approved fast-forward after checking current Git state."""
+    if not args.approved_instruction.strip():
+        raise PreflightError("--approved-instruction must contain the user's instruction")
+    if len(args.candidate) != 1 or args.managed_run or args.native_run or args.native_author or args.defer:
+        raise PreflightError("approved fast-forward accepts exactly one candidate and no batch inputs")
+    branch, head = resolve_candidate(repo, args.candidate[0])
+    if head == target_head or not is_ancestor(repo, target_head, head):
+        raise PreflightError("approved fast-forward requires a new candidate with no target divergence")
+    if git(repo, "status", "--porcelain", "--untracked-files=all").stdout.strip():
+        raise PreflightError("approved fast-forward requires a clean checkout")
+    checked = git(repo, "diff", "--check", target_head, head, check=False)
+    if checked.returncode:
+        raise PreflightError("candidate failed git diff --check")
+    names = git(repo, "diff", "--name-only", "--diff-filter=ACMRT", "-z", target_head, head).stdout.split("\0")
+    payloads = [("approval", "approval.txt", args.approved_instruction.encode())]
+    for index, name in enumerate(name for name in names if name):
+        content = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{name}"],
+                                 capture_output=True, check=False)
+        if content.returncode or len(content.stdout) > 8 * 1024 * 1024:
+            raise PreflightError("candidate content could not be screened within the file limit")
+        payloads.append((name, f"blob-{index}", content.stdout))
+        if sum(len(item[2]) for item in payloads) > 64 * 1024 * 1024:
+            raise PreflightError("candidate exceeds approved-path screening limit")
+    try:
+        secret_scan = SecretGate().check(PayloadInventory(tuple(payloads)))
+    except Failure as error:
+        raise PreflightError("approved fast-forward secret screening refused; inspect with the code-review capture tool") from error
+    if resolve_commit(repo, target_ref) != target_head or resolve_candidate(repo, args.candidate[0]) != (branch, head):
+        raise PreflightError("target or candidate moved during approved fast-forward preflight")
+    if git(repo, "status", "--porcelain", "--untracked-files=all").stdout.strip():
+        raise PreflightError("checkout changed during approved fast-forward preflight")
+    report = {"schema_version": 1, "outcome": "ready", "repo": str(repo),
+              "target_branch": args.target, "target_head": target_head,
+              "target_head_after_check": target_head,
+              "approval_instruction": args.approved_instruction,
+              "candidates": [{"requested": args.candidate[0], "branch": branch, "head": head,
+                              "base": target_head, "status": "ready", "issues": []}],
+              "secret_scan": secret_scan, "batch_issues": [], "deferred": [],
+              "review_checks": {"status": "skipped", "reason": "explicit user approval"},
+              "checkout_preflight": {"status": "skipped", "reason": "approved single fast-forward, no target divergence"}}
+    path = write_report(run_dir, report)
+    print(json.dumps({"outcome": "ready", "evidence": str(path)}, sort_keys=True))
+    return 0
+
+
 def main(argv=None):
     args = parse_args(argv)
     repo = args.repo.resolve()
@@ -570,6 +624,8 @@ def main(argv=None):
         if Path(top).resolve() != repo:
             raise PreflightError("--repo must name the git working tree root")
         target_head = resolve_commit(repo, target_ref)
+        if args.approved_instruction is not None:
+            return approved_fast_forward(args, repo, run_dir, target_ref, target_head)
         input_dir = run_dir
         managed_jobs = None
         native_imports = []

@@ -1583,6 +1583,32 @@ class JobsTest(unittest.TestCase):
         self.assertEqual(self.state()["jobs"][1]["worker_disposition"], "cancelled")
         self.assertFalse(any(e["job_id"] == "job1" for e in self.events()))
 
+    def test_finish_reconciles_binding_drift_for_inactive_cancellation(self):
+        self.configure(jobs={"job0": "working"})
+        self.call()
+        state = self.state()
+        state["binding_digest"] = "a" * 64
+        (self.run / "state.json").write_text(json.dumps(state))
+        self.configure(observation={"state": "idle", "identity_verified": True})
+        code, result = self.call("finish", coordinator_disposition_override="job0=cancelled",
+                                 coordinator_override_reason="User cancelled this stale task.")
+        self.assertTrue(result.get("finish_complete"), result)
+        self.assertTrue(self.state()["jobs"][0]["settled"])
+        self.assertEqual(AdmissionStore(self.admission_dir).status()["active_count"], 0)
+
+    def test_binding_drift_does_not_authorize_cancelling_a_live_worker(self):
+        self.configure(jobs={"job0": "working"})
+        self.call()
+        state = self.state()
+        state["binding_digest"] = "a" * 64
+        (self.run / "state.json").write_text(json.dumps(state))
+        code, result = self.call("finish", coordinator_disposition_override="job0=cancelled",
+                                 coordinator_override_reason="Cancel if inactive.")
+        self.assertFalse(result["finish_complete"])
+        self.assertIn("active or unverified", result["finish"]["jobs"]["job0"]["issue"])
+        self.assertEqual(AdmissionStore(self.admission_dir).status()["active_count"], 1)
+        self.assertFalse(any(event["action"] == "workspace_close" for event in self.events()))
+
     def test_finish_cancels_an_inactive_launched_job_without_receipt(self):
         manifest = json.loads(self.manifest.read_text())
         manifest["jobs"][0]["worker_result"] = {"task_id": "offline-cancelled", "assignment_revision": 1}
