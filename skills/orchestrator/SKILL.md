@@ -114,7 +114,7 @@ missing or uncertain receipts and artifacts remain incomplete.
    substantive review, and recovery analysis. Split independent work when it has
    separate ownership; sequence dependent work. Use the
    [worker contract](references/workers.md) for the brief, its required
-   brief-core fields, and the 15-point pre-dispatch checklist. The worker mode
+   brief-core fields. The worker mode
    is declared in every brief and is independent of model routing.
    Before launch, check any mutable host, service, path, protection, version, or
    decision premise that materially determines whether a state-dependent
@@ -160,10 +160,7 @@ missing or uncertain receipts and artifacts remain incomplete.
    `check-closeout` command against its run directory. It checks every rostered
    disposition and scans for unrostered worker-shaped directories. If any worker
    lacks a valid terminal disposition or roster entry, keep the run open and
-   reconcile it first. Immediately before any authorized integration or merge,
-   rerun the [integration preflight](references/review.md#prepare-an-inspectable-candidate)
-   for the current target and candidate heads; proceed only when it returns
-   `outcome: ready`, and retain its report with the merge evidence. When the
+   reconcile it first. When the
    target checkout has local changes, follow the [dirty checkout merge
    procedure](references/review.md#close-or-merge). Then perform only the
    authorized next action and verify its actual result. Record artifact
