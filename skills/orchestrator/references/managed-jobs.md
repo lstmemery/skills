@@ -218,6 +218,22 @@ may explicitly override it to `blocked` with a reason. `completed` is refused.
 The validation status is `not_started`, and no worker result or receipt is
 fabricated. Resume/session dialogs remain unresolved for coordinator inspection.
 
+Pre-trust a new directory for a worker the managed launcher will not start
+(hand-run or scheduled `claude`/`codex`, a lane script) with:
+
+```sh
+python3 scripts/herdr-jobs.py trust-cwd /home/deadhand/.local/share/orchestrator/runs/DATE/TASK
+python3 scripts/herdr-jobs.py trust-cwd RUN_OR_WORKTREE_DIR --runtime claude --claude-config TEMP/.claude.json
+```
+
+The command trusts only that exact, existing directory in the Codex and/or
+Claude config, using the same lock, backup, and atomic-replace protocol as a
+managed start. It refuses relative or `..` paths, a missing path, the
+orchestrator root itself, and anything that resolves outside
+`/home/deadhand/.local/share/orchestrator/` (including symlinks out of it).
+Already trusted directories need no rewrite or backup. Create the directory
+first; it never adds ancestor, sibling, or repository-root trust.
+
 Inspect stale scoped trust entries with:
 
 ```sh
@@ -225,11 +241,17 @@ python3 scripts/herdr-jobs.py prune-codex-trust
 python3 scripts/herdr-jobs.py prune-codex-trust --config TEMP_CODEX_HOME/config.toml --dry-run
 ```
 
+`prune-claude-trust` takes the same `--config`, `--dry-run`, `--apply`, and
+`--runs-before` options for `~/.claude.json` project entries.
 Only trust entries under `/home/deadhand/.local/share/orchestrator/` whose paths
-no longer exist qualify. Existing paths, dangling symlinks, sibling roots,
+no longer exist qualify; `--runs-before YYYY-MM-DD` also qualifies existing
+`runs/<date>/` directories dated before that day (worktrees are never pruned
+while they exist, so remove finished worktrees first). Existing paths, dangling symlinks, sibling roots,
 parent traversals, and unrelated project keys are preserved. The default dry-run
 does not write a lock, config, or backup. `--apply` opts into removal under the
-same lock/backup/atomic-replacement protocol. Cooperating managed writers share
+same lock/backup/atomic-replacement protocol. Review a dry-run report before
+each `--apply`; applying to the live `~/.codex` or `~/.claude.json` is an
+operator step, not part of a worker task. Cooperating managed writers share
 the lock; other config editors do not. A detected external edit aborts rather
 than overwriting it, but an editor racing the final replace cannot be excluded.
 

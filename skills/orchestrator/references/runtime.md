@@ -352,16 +352,16 @@ For a managed Codex job, start a fresh Codex session and pass the prompt as one
 native argument. When the prompt contains a line break, the launcher writes its
 exact UTF-8 text to a run-adjacent prompt file and passes a one-line instruction
 to read that file; this avoids Herdr's unsafe multiline argument encoding. Scope
-project trust to the assigned working directory and pass a resolved model only
-when one was requested:
+project trust by letting the launcher persist exact-cwd trust in
+`$CODEX_HOME/config.toml` immediately before this start (see
+[managed jobs](managed-jobs.md)); the former `-c projects.*.trust_level`
+override did not suppress the dialog and is not passed. Pass a resolved model
+only when one was requested:
 
 ```python
-import json
-
 argv = [
     "herdr", "agent", "start", name, "--kind", "codex", "--pane", pane,
     "--timeout", "5000", "--", "-C", cwd,
-    "-c", f'projects.{json.dumps(cwd)}.trust_level="trusted"',
 ]
 if resolved_model is not None:
     argv += ["-m", resolved_model]
@@ -380,9 +380,12 @@ launch failure or unresolved effect; do not answer the dialog or replay the
 prompt. Other harnesses use the guarded transport's verified `agent start`
 then `agent prompt` sequence.
 
-Some non-repository run folders may still trigger Codex's trust screen despite
-the scoped trust override. In that case the managed launch stops for inspection;
-it does not auto-accept the folder.
+A worker started outside the managed launcher (a hand-run `claude`/`codex`, a
+scheduled lane script, a jail) gets no automatic pre-trust, so a new run or
+worktree directory shows the trust screen. Before such a start, pre-trust the
+exact directory with `python3 scripts/herdr-jobs.py trust-cwd RUN_OR_WORKTREE_DIR`
+(`--runtime codex|claude` narrows it). If a managed launch still shows the
+screen, it stops for inspection; it does not auto-accept the folder.
 
 Recovery for a blocked Codex launch:
 

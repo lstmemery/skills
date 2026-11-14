@@ -7,8 +7,8 @@ from pathlib import Path
 import sys
 
 from .cleanup import cleanup_stale, close_workspace
-from .claude_trust import prune_trust as prune_claude_trust
-from .codex_trust import prune_trust
+from .claude_trust import prune_trust as prune_claude_trust, trust_cwd as trust_claude_cwd
+from .codex_trust import ORCHESTRATOR_ROOT, prune_trust, trust_cwd as trust_codex_cwd
 from .continuation import continue_job
 from .engine import Engine, WORKER_DISPOSITIONS
 from .edit_scope import declared_brief_contract, edit_scope_warnings
@@ -34,6 +34,30 @@ def _cutoff(value):
     return value
 
 
+def _trust_targets(args):
+    """Exact, existing directory under the orchestrator root; never a parent, sibling, or repository root."""
+    candidate = Path(args.cwd)
+    if not candidate.is_absolute() or ".." in candidate.parts:
+        raise JobError("invalid_input", "trust-cwd requires an absolute path without '..'")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except FileNotFoundError:
+        raise JobError("invalid_input", "trust-cwd path does not exist; create the directory first") from None
+    if not resolved.is_dir() or resolved == ORCHESTRATOR_ROOT or not resolved.is_relative_to(ORCHESTRATOR_ROOT):
+        raise JobError("invalid_input", "trust-cwd only accepts a directory below the orchestrator root")
+    return resolved
+
+
+def trust_run_dir(args):
+    resolved = _trust_targets(args)
+    results = {}
+    if args.runtime in ("codex", "all"):
+        results["codex"] = trust_codex_cwd(resolved, args.codex_config)
+    if args.runtime in ("claude", "all"):
+        results["claude"] = trust_claude_cwd(resolved, args.claude_config)
+    return {"cwd": str(resolved), "results": results}
+
+
 def parser():
     result = Parser(description="Launch, checkpoint, collect, and finish Herdr jobs and worker fleets. JSON output; Python 3.11+ / POSIX.")
     commands = result.add_subparsers(dest="operation", required=True)
@@ -51,6 +75,11 @@ def parser():
     claude_mode.add_argument("--apply", action="store_true", help="back up and remove stale entries")
     claude_prune.add_argument("--runs-before", metavar="YYYY-MM-DD",
                               help="also prune existing runs/<date>/ entries dated before this day")
+    trust = commands.add_parser("trust-cwd", help="pre-trust one new run or worktree directory for Codex and/or Claude before a worker starts there")
+    trust.add_argument("cwd", help="absolute existing directory below the orchestrator root; only this exact path is trusted")
+    trust.add_argument("--runtime", choices=("codex", "claude", "all"), default="all")
+    trust.add_argument("--codex-config", help="config.toml path (defaults to $CODEX_HOME/config.toml or ~/.codex/config.toml)")
+    trust.add_argument("--claude-config", help="Claude config path (defaults to $CLAUDE_CONFIG_DIR/.claude.json or ~/.claude.json)")
     cleanup = commands.add_parser("cleanup-stale", help="reconcile managed Herdr panes and provider leases")
     cleanup.add_argument("--dry-run", action="store_true", default=True,
                          help="report planned cleanup without mutations (default)")
@@ -196,6 +225,9 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed"):
         if args.operation == "prune-claude-trust":
             print(encoded(prune_claude_trust(args.config, apply=args.apply,
                                              runs_before=_cutoff(args.runs_before))).decode())
+            return 0
+        if args.operation == "trust-cwd":
+            print(encoded(trust_run_dir(args)).decode())
             return 0
         if args.operation == "cleanup-stale":
             result = cleanup_stale(args, env=os.environ)
