@@ -50,18 +50,7 @@ acceptance of worker output.
 - Use isolated worktrees for repository changes, including small fixes. Prefer
   standalone Treehouse for their lifecycle. Research and other work that does
   not change a repository uses an ordinary task output folder.
-- Provide a Herdr diff/file pane beside a coding worker, using reviewr when
-  compatible. Show the complete task change, including committed work.
-- Local commits are allowed. Present code for the user's decision before opening
-  a PR or applying/merging changes into the target branch, including local-only
-  fixes. Approval to open a PR does not also authorize its later merge.
-- When writing worker briefs or making commits, omit AI co-author and attribution
-  trailers from commit messages and PR bodies, including any that a harness or
-  template might otherwise request.
-- Every coding task runs the repository's applicable checks and the existing
-  `code-review` skill's Standards/Spec review before human inspection. Resolve
-  accepted findings and record any rejection with its reason. Follow that
-  skill's explicit missing-spec procedure when a spec cannot be found.
+- Local commits are allowed; opening PRs and merging changes need Matt's decision.
 - Continue supervision and routine authorized follow-ups while the user is away.
   Queue decisions that require the user and continue independent work.
 - When the queued decisions are ready for the user, write one decision doc
