@@ -49,12 +49,14 @@ class PremisePreflightDocsTest(unittest.TestCase):
 
     def test_assign_step_gates_state_dependent_implementation(self):
         skill = (PACKAGE / "SKILL.md").read_text()
-        assign_step = skill.split("2. **Assign.**", 1)[1].split("3. **Launch.**", 1)[0]
+        self.assertIn("[coordinator lifecycle](references/coordinator.md)", skill)
+        lifecycle = (PACKAGE / "references/coordinator.md").read_text()
+        assign_step = lifecycle.split("2. **Assign.**", 1)[1].split("3. **Launch.**", 1)[0]
 
         self.assertIn("Before launch", assign_step)
         self.assertIn("current,", assign_step)
         self.assertIn("read-only check", assign_step)
-        self.assertIn("references/state.md#current-state-premise-check", assign_step)
+        self.assertIn("state.md#current-state-premise-check", assign_step)
         self.assertIn("do not launch an implementation worker", assign_step)
         self.assertIn("rescope request for the owner", assign_step)
         self.assertIn("hold implementation", assign_step)
