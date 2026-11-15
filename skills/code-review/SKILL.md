@@ -4,7 +4,6 @@ description: Review branches, PRs, fixed commits, or working changes against rep
 ---
 
 # Code Review
-
 Report two independent axes: **Standards** checks documented conventions and a
 smell baseline; **Spec** checks the originating requirements. Review reports
 findings; it does not apply them. Completion means every applicable axis has
@@ -18,22 +17,19 @@ Choose the mode matching the request. Ask if the target is absent or ambiguous
 (for example, “since main” might mean a branch or working changes).
 
 Use [CAPTURE.md](CAPTURE.md) and `scripts/capture.py` for the selected branch,
-exact-base-to-HEAD, or WIP mode. Preview names refs and paths; capture pins them
-and includes regular non-ignored untracked files in WIP. Save the capture outside
-the repo. Captures refuse to write payloads that match secret rules (see
-CAPTURE.md); fix a refusal by removing the value or replacing it with a fake,
-then recapture. Both axes receive the same capture ID and read surrounding source from
-its saved inventories. Review judgment stays with the reviewers.
+exact-base-to-HEAD, or WIP mode. Save the capture outside the repo. A capture
+refuses payloads that match secret rules (see CAPTURE.md): remove the value or
+replace it with a fake, then recapture. Both axes receive the same capture ID
+and read surrounding source from its saved inventories.
 
 Find the authorities below before final capture so their versions can be included
-with `--authority`. Missing/unsupported content remains visible. Review available
-material with partial findings; full-scope review stays incomplete until gaps are
-covered or scope is explicitly changed. Preserve the explicit missing-spec process.
+with `--authority`. Missing/unsupported content remains visible: review what is
+available with partial findings; full-scope review stays incomplete until gaps
+are covered or scope is explicitly changed.
 
-An empty committed capture excludes uncommitted work: use its worktree notice to
-offer WIP mode when appropriate. An empty WIP capture has neither net changes nor
-untracked work. A bad ref blocks capture; report nothing to review only for a
-valid empty selected scope.
+A bad ref blocks capture. Report nothing to review only for a valid empty
+selected scope; when a committed capture is empty but the worktree has changes,
+offer WIP mode.
 
 ## 2. Find the authorities
 
@@ -53,16 +49,15 @@ Standards always applies, including when no such documents exist.
 ## 3. Run the axes
 
 With a spec, run **two parallel sub-agents with separate review contexts**.
-Give each the same verified capture and its relevant captured authority files. Use bounded
-briefs rather than the other axis's findings. Without a spec, after the explicit
-missing-spec procedure, perform Standards inline; one axis needs no worker.
+Give each the same verified capture and its relevant captured authority files,
+with bounded briefs rather than the other axis's findings. Without a spec,
+after the explicit missing-spec procedure, perform Standards inline.
 
 - **Standards:** the reviewer reads [STANDARDS.md](STANDARDS.md) and the repository
-  standards. Pass the reference path when accessible, otherwise its full content.
-  The coordinator need not load this reference unless performing that axis itself.
-  Each confirmed finding line names the changed location, violated standard, and
-  concrete behavioral or maintenance consequence. Label a baseline smell with
-  no concrete consequence **SUGGESTION**, not a defect.
+  standards (pass the reference path, or its full content when the path is not
+  accessible). Each confirmed finding line names the changed location, violated
+  standard, and concrete behavioral or maintenance consequence. Label a baseline
+  smell with no concrete consequence **SUGGESTION**, not a defect.
   When the change is Python and skill `python-expert-best-practices-code-review`
   is installed, this axis also applies its rules; where a rule restates a
   tooling check, the tooling result decides and the rule is not re-reported.
@@ -71,39 +66,26 @@ missing-spec procedure, perform Standards inline; one axis needs no worker.
   incorrectly. On each finding line, quote its spec support, identify the changed
   location, and state the concrete behavioral consequence.”
 
-For each finding on either axis, put its confidence and evidence under the same
-stable ID in a new `review-evidence.json` sidecar with `schema_version: 2`. Use
-a runnable `reproducer` for an executable failure or a focused check. When no
-executable check applies, use `evidence` and `unresolved_assumption` to show
-what supports the finding and what remains uncertain. Confidence values are
-`high`, `medium`, or `low`. The owner of this field contract is the orchestrator
-skill's `references/review.md`; when amending the fields — or to check the exact
-enforcement and backward-compatibility rules — read it and keep this paragraph
-aligned with it.
+For each finding on either axis, put its confidence (`high`, `medium`, or
+`low`) and evidence under the same stable ID in a new `review-evidence.json`
+sidecar with `schema_version: 2`: a runnable `reproducer` for an executable
+failure or focused check, otherwise `evidence` plus `unresolved_assumption`.
+The orchestrator skill's `references/review.md` owns this field contract,
+including the optional `axis_reviewers` attribution and the managed-review-job
+rules; read it for the exact envelope, or before amending any field, and keep
+this paragraph aligned with it.
 
-When recording per-axis reviewer identities, use the optional top-level
-`axis_reviewers` object with exactly `standards` and `spec` string values, as
-specified in that same contract. Take identities from helper-returned agent
-records; omit the field if unavailable. This attribution does not replace the
-independent reviewer responsible for the bundle. For managed review jobs,
-follow the managed brief instructions there: the preflight adapter derives
-author/reviewer identities and panes from job state.
-
-For either axis, retain the complete finding list. If it fits under about 400
-words, return it whole. Otherwise save it under the active profile's output root
-and include its path in the returned result/report beside a summary of at most
-200 words. Keep findings-file links and skip/blocker notes out of a
-gate-conformant `review.md`. Request a missing result or report its blocker;
-worker lifecycle state does not substitute for findings.
+Retain each axis's complete finding list. Return it whole when it fits in about
+400 words; otherwise save it under the active profile's output root and return
+its path beside a summary of at most 200 words. Request a missing result or
+report its blocker; worker lifecycle state does not substitute for findings.
 
 ## 4. Present
 
-Use separate `## Standards` and `## Spec` headings. Preserve each axis's findings
-verbatim or lightly cleaned; link any complete findings file beside its summary
-in the review result/report; keep the link out of a gate-conformant `review.md`.
-An optional single `#` title may precede them; do not add other section headings
-or prose outside the two axis sections.
-For new reviews used by integration preflight, every nonblank line in either
+Use separate `## Standards` and `## Spec` headings, with each axis's findings
+verbatim or lightly cleaned; never merge or rerank the axes. An optional single
+`#` title may precede them; add no other headings or prose.
+For reviews used by integration preflight, every nonblank line in either
 axis section must use one of these exact forms:
 
 - `- [S1] <finding>` for a finding, with its stable ID also used in
@@ -111,9 +93,6 @@ axis section must use one of these exact forms:
 - `No findings.` for an empty axis;
 - `Summary: findings=<count>; worst=<description|none>.` as the final line,
   with the count matching the findings. Use `worst=none` only for an empty axis.
-
-Do not put prose, headings, or untagged list entries inside an axis section.
-For example:
 
 ```markdown
 ## Standards
@@ -125,19 +104,12 @@ No findings.
 Summary: findings=0; worst=none.
 ```
 
-Keep the axes separate without merging or reranking them. The final Summary line
-in each section gives its finding count and worst issue. Identify any skipped or
-blocked axis in the review result/report, outside those sections, and omit that
-note from a gate-conformant `review.md`. Summary limits never discard findings.
-
-Do not produce the older prose format. The preflight's bounded historical
-exception applies only to the exact, previously-ready batch9 review records for
-tasks 1131, 1132, and 1133; it pins their complete evidence and re-verifies each
-capture. Version-1 captures have no trustworthy creation timestamp, so no other
-prose review is treated as historical. Do not edit or recreate those records to
-use the exception.
+Skipped or blocked axes, findings-file links, coverage gaps, and drift notes
+belong in the review result/report, outside a gate-conformant `review.md`.
+Summary limits never discard findings. Do not produce the older prose format,
+and never edit or recreate historical review records.
 
 Before claiming the current checkout has been reviewed, run capture `check`.
 If source or authorities drifted, finish findings for the captured version and
-require a fresh review for the current version. Keep Standards and Spec findings
-separate, and include the capture ID, coverage gaps, and drift in the result.
+require a fresh review for the current version. Include the capture ID in the
+result.
