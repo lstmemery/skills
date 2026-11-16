@@ -88,7 +88,7 @@ class Engine:
         result = self.admission.acquire(job["provider"], job["admission_model"],
                                         job["admission_lease_id"], self.provider_cap(job["provider"]),
                                         self.state["request"]["request_id"],
-                                        bypass_admission=bypass_admission)
+                                        bypass_admission=bypass_admission, launch_context=job.get("spec", {}))
         job["admission_acquired"] = result["lease_held"]
         if not result["admitted"]:
             job["admission_wait"] = {"reason": result["reason"], "provider": result["provider"],

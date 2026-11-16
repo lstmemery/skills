@@ -78,7 +78,7 @@ class FakeAdmissionStore:
         self.admitted = True
         self.lease_id = None
 
-    def acquire(self, provider, model, lease_id, cap, request_id, bypass_admission=False):
+    def acquire(self, provider, model, lease_id, cap, request_id, bypass_admission=False, launch_context=None):
         self.calls.append(("acquire", lease_id, provider, model, cap, request_id))
         self.held = self.admitted
         self.lease_id = lease_id

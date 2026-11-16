@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 import sys
 
+from .admission import normalize_model, normalize_provider
+from .admission_gates import approval_token, launch_tuple
 from .cleanup import cleanup_stale, close_workspace
 from .claude_trust import prune_trust as prune_claude_trust, trust_cwd as trust_claude_cwd
 from .codex_trust import ORCHESTRATOR_ROOT, prune_trust, trust_cwd as trust_codex_cwd
@@ -151,6 +153,15 @@ def parse_coordinator_grades(values):
     return grades
 
 
+def preview_approval_token(job, request_id):
+    model = normalize_model(job.get("model") or "default")
+    native_model, _, jailed = launch_tuple(model, job)
+    if native_model == "gpt-6-astra" and not jailed:
+        provider = normalize_provider(job.get("provider") or job["route"]["runtime"])
+        return approval_token(provider, model, request_id, job)
+    return None
+
+
 def preview_runtime_argv(job):
     """Expose model and effort flags for the selected runtime in preview."""
     runtime = job["route"]["runtime"]
@@ -274,6 +285,7 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed",
                         "effort": job["route_decision"]["resolved"]["effort"],
                         "route_decision": job["route_decision"],
                         "runtime_argv": preview_runtime_argv(job),
+                        "approval_token": preview_approval_token(job, request["request_id"]),
                         "model_route": job.get("model_route"), "cwd": job["cwd"],
                         "edit_scope_warnings": edit_scope_warnings(job),
                         "brief_contract": declared_brief_contract(job),

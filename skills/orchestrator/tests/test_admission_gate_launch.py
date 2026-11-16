@@ -1,0 +1,104 @@
+"""Offline end-to-end admission through preview, launch and resume."""
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+import test_jobs
+
+
+class AdmissionGateLaunchTest(unittest.TestCase):
+    def setUp(self):
+        self.jobs = test_jobs.JobsTest()
+        self.jobs.setUp()
+        self.addCleanup(self.jobs.doCleanups)
+
+    def set_quota(self, remaining=None, stale=False):
+        payload = {"providers": [{"provider": "codex", "state": {"stale": stale},
+                                 "windows": [{"percentRemaining": remaining}]}]}
+        executable = self.jobs.root / "quota-fixture-bin" / "quota-axi"
+        executable.write_text("#!/usr/bin/env python3\nprint(" + repr(json.dumps(payload)) + ")\n")
+
+    def test_host_astra_preview_token_can_be_approved_for_exact_launch(self):
+        fixture = self.jobs
+        fixture.write_jobs(1, provider="codex", model="gpt-6-astra", effort="xhigh")
+        code, preview = fixture.call(preview=True)
+        self.assertEqual(code, 0, preview)
+        token = preview["jobs"][0]["approval_token"]
+        self.assertRegex(token, r"^[0-9a-f]{64}$")
+        self.assertFalse(fixture.run.exists())
+        code, refused = fixture.call()
+        self.assertEqual(code, 5, refused)
+        self.assertIn("approval token", refused["message"])
+        self.assertFalse((fixture.root / "events.json").exists())
+        manifest = json.loads(fixture.manifest.read_text())
+        manifest["jobs"][0]["approval_token"] = token
+        fixture.manifest.write_text(json.dumps(manifest))
+        fixture.run = fixture.root / "approved-run"
+        code, launched = fixture.call()
+        self.assertEqual(code, 0, launched)
+        self.assertTrue(any(event["action"] == "start" for event in fixture.events()))
+
+    def test_changed_task_invalidates_preview_approval_before_any_pane_effect(self):
+        fixture = self.jobs
+        fixture.write_jobs(1, provider="codex", model="gpt-6-astra", effort="xhigh")
+        code, preview = fixture.call(preview=True)
+        self.assertEqual(code, 0, preview)
+        manifest = json.loads(fixture.manifest.read_text())
+        manifest["jobs"][0]["approval_token"] = preview["jobs"][0]["approval_token"]
+        fixture.manifest.write_text(json.dumps(manifest))
+        fixture.task.write_text("A different task than the approved preview.\n")
+        code, refused = fixture.call()
+        self.assertEqual(code, 5, refused)
+        self.assertFalse((fixture.root / "events.json").exists())
+
+    def test_floor_blocks_run_and_resume_then_launches_when_quota_recovers(self):
+        fixture = self.jobs
+        self.set_quota(10)
+        code, refused = fixture.call()
+        self.assertEqual(code, 5, refused)
+        self.assertIn("10%", refused["message"])
+        self.assertFalse((fixture.root / "events.json").exists())
+        self.set_quota(80, stale=True)
+        code, refused = fixture.call("resume")
+        self.assertEqual(code, 5, refused)
+        self.assertIn("stale or unreadable", refused["message"])
+        self.assertFalse((fixture.root / "events.json").exists())
+        self.set_quota(80)
+        code, launched = fixture.call("resume")
+        self.assertEqual(code, 0, launched)
+        self.assertTrue(any(event["action"] == "start" for event in fixture.events()))
+
+    def test_preflight_jail_default_remains_exempt_at_zero_host_quota(self):
+        fixture = self.jobs
+        fixture.write_jobs(1, kinds=["deep_research"])
+        self.set_quota(0, stale=True)
+        code, launched = fixture.call()
+        self.assertEqual(code, 0, launched)
+        self.assertTrue(any(event["action"] == "jail" for event in fixture.events()))
+
+    def test_direct_admission_dry_run_token_round_trip(self):
+        fixture = self.jobs
+        cli = test_jobs.PACKAGE / "scripts/herdr-admission.py"
+        argv = [sys.executable, str(cli), "acquire", "--provider", "codex",
+                "--model", "gpt-6-astra", "--effort", "xhigh", "--lease-id", "direct-approved"]
+        def invoke(*extra):
+            process = subprocess.run([*argv, *extra], capture_output=True, text=True,
+                                     env=os.environ.copy(), timeout=5)
+            return process.returncode, json.loads(process.stdout)
+        code, preview = invoke("--dry-run")
+        self.assertEqual(code, 0, preview)
+        self.assertFalse(fixture.admission_dir.exists())
+        code, refused = invoke()
+        self.assertEqual(code, 2, refused)
+        self.assertIn("approval token", refused["message"])
+        code, acquired = invoke("--approve-token", preview["approval_token"])
+        self.assertEqual(code, 0, acquired)
+        self.assertTrue(acquired["admitted"])
+        self.assertEqual(acquired["lease_id"], "direct-approved")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .records import (JobError, atomic_bytes, encoded, fields, identifier, integer,
                       load_json, policy_record, save, text, version)
 from .model_ladder import billing_pool
+from .admission_gates import approval_token, check_launch
 
 
 STATE_NAME = "provider-admission.json"
@@ -465,7 +466,7 @@ class AdmissionStore:
         return changed
 
     def acquire(self, provider, model, lease_id, cap, run_id=None, bypass_admission=False,
-                pending_effect=None):
+                pending_effect=None, launch_context=None):
         provider_key = normalize_provider(provider)
         model_key = normalize_model(model)
         lease_id = text(lease_id, "lease_id", 512)
@@ -473,6 +474,10 @@ class AdmissionStore:
         run_id = lease_id if run_id in (None, "") else text(run_id, "run_id", 1024)
         if pending_effect is not None:
             pending_effect = self._validate_pending_effect(pending_effect)
+        if not bypass_admission:
+            check_launch(provider_key, model_key, run_id, launch_context or {},
+                         os.environ.get("ORCHESTRATOR_ADMISSION_OVERRIDE_FILE")
+                         or self.state_dir / "admission-overrides.json", self.clock())
         with self._locked():
             state = self._load()
             now = self.clock()
@@ -650,6 +655,9 @@ def parser():
     acquire.add_argument("--model", required=True)
     acquire.add_argument("--lease-id", required=True)
     acquire.add_argument("--run-id", default="")
+    acquire.add_argument("--effort", help="explicit effort; required for Astra and Opus")
+    acquire.add_argument("--approve-token", help="token approved from this exact acquisition dry-run")
+    acquire.add_argument("--dry-run", action="store_true", help="print approval token without quota/host calls or writes")
     acquire.add_argument("--policy", default=str(POLICY_PATH))
     release = commands.add_parser("release", help="release a terminal or unused provider slot")
     release.add_argument("--lease-id", required=True)
@@ -681,7 +689,16 @@ def main(argv=None):
             config = policy_admission(args.policy)
             provider = normalize_provider(args.provider)
             cap = config["provider_caps"].get(provider, config["default_provider_cap"])
-            result = store.acquire(provider, args.model, args.lease_id, cap, args.run_id)
+            context = {"route": {"mode": "agent", "runtime": provider},
+                       "effort": args.effort, "lease_id": args.lease_id}
+            if args.approve_token is not None:
+                context["approval_token"] = args.approve_token
+            if args.dry_run:
+                result = {"dry_run": True, "approval_token": approval_token(
+                    provider, normalize_model(args.model), args.run_id or args.lease_id, context)}
+            else:
+                result = store.acquire(provider, args.model, args.lease_id, cap, args.run_id,
+                                       launch_context=context)
         elif args.operation == "release":
             result = store.release(args.lease_id,
                                    reconciliation_evidence=args.reconciliation_evidence)

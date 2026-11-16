@@ -652,7 +652,7 @@ JOB_OPTIONAL_FIELDS = (
     "tracker_writes", "pi_lane", "local_lane", "independent_validator", "local_lane_scope",
     "prompt_transport", "dependencies", "mutation_targets", "remote_authority",
     "review_of", "review_kind", "prior_head", "routing_assessment",
-    "candidate_branch", "structured_brief", "ticket_id")
+    "candidate_branch", "structured_brief", "ticket_id", "approval_token")
 
 
 def job_path_scope(job, job_id, base):
@@ -776,6 +776,10 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
         if prompt_transport != "agent_prompt" and route["mode"] != "agent":
             invalid(f"{job_id}: pane_text prompt transport requires an agent route")
         model = None
+        if "approval_token" in job:
+            token = job["approval_token"]
+            if not isinstance(token, str) or re.fullmatch(r"[0-9a-f]{64}", token) is None:
+                invalid(f"{job_id}: approval_token must be the 64-character preview token")
         override = job.get("override")
         if override is not None:
             fields(override, ["instruction"], ["runtime", "model", "provider", "effort"], "override")

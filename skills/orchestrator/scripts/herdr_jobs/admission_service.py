@@ -20,7 +20,7 @@ class AdmissionService:
 
     def acquire(self, job: Mapping[str, Any], cap: int, request_id: str, *, bypass: bool = False,
                 pending_effect: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        options = {"bypass_admission": bypass}
+        options = {"bypass_admission": bypass, "launch_context": job.get("spec", {})}
         if pending_effect is not None:
             options["pending_effect"] = pending_effect
         return self.store.acquire(job["provider"], job.get("admission_model", "default"),

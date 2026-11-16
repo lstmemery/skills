@@ -1,6 +1,8 @@
 # Cost-conscious model routing
 
 Read before selecting an ordinary worker's level, fallback, or escalation.
+The [admission gates](admission-gates.md) enforce launch approval, effort ceilings,
+the Codex quota floor, and dated exceptions across managed and native dispatch.
 [model-ladder.csv](../model-ladder.csv) is the executable tuple authority, copied
 from the user's `~/Documents/model-ladder.csv`, synchronized on 2026-11-12
 for the approved Terra update. The [launch policy](../launch-policy.json)

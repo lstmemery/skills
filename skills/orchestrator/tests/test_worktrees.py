@@ -21,6 +21,7 @@ from herdr_jobs.transport import Deadline, NativeTransport
 from herdr_jobs.worktrees import verify_repository_worktree
 from herdr_jobs.cli import main
 from fake_host import FakeHost
+from support import install_quota_fixture
 
 
 class WorktreeAllocationTest(unittest.TestCase):
@@ -32,6 +33,7 @@ class WorktreeAllocationTest(unittest.TestCase):
         self.home.mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
+        install_quota_fixture(self.bin)
         self.git_calls = self.root / "git-calls"
         self.real_git = shutil.which("git")
         self.write_executable(
