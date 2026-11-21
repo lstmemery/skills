@@ -111,7 +111,7 @@ class TransportTest(unittest.TestCase):
                                           "agent_name": ["result", "agent", "name"]},
                                 "jail_export": None,
                                 "jail_default": {"verified": True, "harness": "codex",
-                                                 "model": "gpt-6-astra", "effort": "xhigh"}}
+                                                 "model": "gpt-6.2-astra", "effort": "xhigh"}}
         self.calls = []
         self.available = ["codex", "omp"]
         self.agent = dict(load_json(HERDR_FIXTURES / "agent-get.json")["result"]["agent"])
@@ -231,7 +231,7 @@ class TransportTest(unittest.TestCase):
             self.adapter.preflight({"jobs": [spec]})
 
             self.adapter.binding["jail_default"]["effort"] = "max"
-            with self.assertRaisesRegex(JobError, "jail default is not verified as gpt-6-astra at xhigh effort"):
+            with self.assertRaisesRegex(JobError, "jail default is not verified as gpt-6.2-astra at xhigh effort"):
                 self.adapter.preflight({"jobs": [spec]})
 
             del self.adapter.binding["jail_default"]
