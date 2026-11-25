@@ -7,7 +7,7 @@ import tarfile
 import time
 
 from herdr_jobs.records import JobError, load_json, save
-from herdr_jobs.transport import (BudgetExpired, EffectUnknown, RateLimited,
+from herdr_jobs.transport import (BudgetExpired, EffectUnknown, ForeignWorker, RateLimited,
                                   cli_diagnostic, cli_diagnostic_message)
 
 
@@ -189,6 +189,8 @@ class FakeHost:
 
     def observe(self, job):
         self.event("observe", job)
+        if self.fixture.get("foreign_worker"):
+            raise ForeignWorker("unavailable_capability", "observed worker identity differs from the owned job")
         if self.fixture.get("observation_error"):
             raise JobError("unavailable_capability", self.fixture["observation_error"])
         if "observation" in self.fixture:

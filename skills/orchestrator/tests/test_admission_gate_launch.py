@@ -8,6 +8,7 @@ import time
 import unittest
 
 import test_jobs
+from herdr_jobs.records import digest, encoded
 
 
 class AdmissionGateLaunchTest(unittest.TestCase):
@@ -271,7 +272,11 @@ class AdmissionGateLaunchTest(unittest.TestCase):
                 job = self.jobs.state()["jobs"][0]
                 self.assertEqual((job["worker_disposition"], job["workspace_closed"], job["admission_wait"]),
                                  ("cancelled", True, None))
-                self.assertEqual(sum(event["action"] == "workspace_close" for event in self.jobs.events()), 1)
+                events = self.jobs.events()
+                self.assertEqual(sum(event["action"] == "workspace_close" for event in events), 1)
+                # The pane that is verified belongs to the attempt that ran in it.
+                self.assertEqual([event["attempt_id"] for event in events if event["action"] == "observe"][-1],
+                                 self.starts()[0])
                 self.assertTrue(self.jobs.call("finish")[1]["finish_complete"])
 
     def test_held_retry_cancellation_refuses_a_live_previous_worker(self):
@@ -282,6 +287,41 @@ class AdmissionGateLaunchTest(unittest.TestCase):
         self.assertFalse(result["finish_complete"], result)
         self.assertIn("active or unverified", result["finish"]["jobs"]["job0"]["issue"])
         self.assertFalse(self.jobs.state()["jobs"][0]["workspace_closed"])
+
+    def test_held_retry_cancellation_needs_an_observable_or_rejected_worker(self):
+        for mode, fixture, cancelled in (
+                ("rate_limited_start_once", {"observation_error": "agent not found"}, True),
+                ("rate_limited_once", {"observation_error": "agent not found"}, False),
+                ("rate_limited_start_once", {"foreign_worker": True}, False)):
+            with self.subTest(mode=mode, fixture=fixture):
+                self.setUp()
+                self.rate_limited(mode)
+                self.jobs.configure(**fixture)
+                code, result = self.jobs.call("finish", coordinator_disposition_override="job0=cancelled",
+                                              coordinator_override_reason="Quota held.")
+                self.assertIs(result["finish_complete"], cancelled, result)
+                self.assertIs(self.jobs.state()["jobs"][0]["workspace_closed"], cancelled)
+
+    def test_assignment_hold_is_kept_in_state_and_never_starts(self):
+        # A job pinned before activation has no approval.
+        fixture = self.jobs
+        fixture.write_jobs(1, provider="codex", model="gpt-6.2-astra", effort="xhigh")
+        _, preview = fixture.call(preview=True)
+        manifest = json.loads(fixture.manifest.read_text())
+        manifest["jobs"][0]["astra_approval"] = preview["jobs"][0]["astra_approval"]
+        fixture.manifest.write_text(json.dumps(manifest))
+        self.set_quota(10)
+        self.assertEqual(fixture.call()[0], 5)
+        state = fixture.state()
+        for spec in (state["jobs"][0]["spec"], state["request"]["jobs"][0]):
+            del spec["astra_approval"]
+        state["request_digest"] = digest(encoded(state["request"]))
+        (fixture.run / "state.json").write_text(json.dumps(state))
+        self.set_quota(90)
+        for operation in ("resume", "status"):
+            code, result = fixture.call(operation)
+            self.assertEqual((code, result["jobs"][0]["admission_wait"]["reason"]), (0, "assignment"), result)
+        self.assertFalse((fixture.root / "events.json").exists())
 
     def test_rate_limit_retry_of_an_approved_astra_keeps_its_approval(self):
         fixture = self.jobs
