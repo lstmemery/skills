@@ -13,6 +13,7 @@ from herdr_jobs.engine import Engine
 from herdr_jobs.runner import CompatibilityRunner, run
 from herdr_jobs.store import StateStore
 from herdr_jobs.transport import RateLimited
+from support import isolate_admission_state
 
 
 def job(route_mode="agent", runtime="codex"):
@@ -293,6 +294,7 @@ class LifecycleTest(unittest.TestCase):
                 return super().effect(action, current_job, prompt)
 
         with tempfile.TemporaryDirectory() as directory:
+            isolate_admission_state(self, Path(directory) / "admission")
             now = [1000.0]
             admission = AdmissionStore(state_dir=Path(directory) / "admission", clock=lambda: now[0])
             service = AdmissionService(admission)
@@ -303,6 +305,7 @@ class LifecycleTest(unittest.TestCase):
             first_request = {"request_id": "first-run", "policy": policy, "jobs": [
                 {"job_id": job_id, "task_kind": "ordinary",
                  "route": {"mode": "agent", "runtime": "codex"},
+                 "model": "codex/model-1",
                  "task": "Do the assigned task.", "output_expectation": "Complete it.",
                  "cwd": directory, "kind": "codex"}
                 for job_id in ("job-1", "job-2")
@@ -314,6 +317,7 @@ class LifecycleTest(unittest.TestCase):
             second_request = {"request_id": "second-run", "policy": policy, "jobs": [
                 {"job_id": "job-3", "task_kind": "ordinary",
                  "route": {"mode": "agent", "runtime": "codex"},
+                 "model": "codex/model-1",
                  "task": "Do the assigned task.", "output_expectation": "Complete it.",
                  "cwd": directory, "kind": "codex"}
             ]}
@@ -348,6 +352,7 @@ class LifecycleTest(unittest.TestCase):
                 return super().effect(action, current_job, prompt)
 
         with tempfile.TemporaryDirectory() as directory:
+            isolate_admission_state(self, Path(directory) / "admission")
             now = [1000.0]
             admission = AdmissionStore(state_dir=Path(directory) / "admission", clock=lambda: now[0])
             service = AdmissionService(admission)
@@ -356,7 +361,7 @@ class LifecycleTest(unittest.TestCase):
                                                "provider_caps": {"codex": 4},
                                                "default_backoff_seconds": 60}}
 
-            def request(request_id, job_id, model=None):
+            def request(request_id, job_id, model="codex/model-1"):
                 spec = {"job_id": job_id, "task_kind": "ordinary",
                         "route": {"mode": "agent", "runtime": "codex"},
                         "task": "Complete this fake-host task.",
@@ -378,7 +383,7 @@ class LifecycleTest(unittest.TestCase):
 
         self.assertTrue(first.state["jobs"][0]["rate_limit_seen"])
         self.assertEqual(backoffs[0]["model"], "model-1")
-        self.assertEqual(transport.started, [("resolved-job-1", "default", "codex/model-1")])
+        self.assertEqual(transport.started, [("resolved-job-1", "model-1", "codex/model-1")])
         self.assertEqual(second.state["jobs"][0]["admission_wait"]["reason"], "backoff")
         self.assertFalse(second.state["jobs"][0]["settled"])
 

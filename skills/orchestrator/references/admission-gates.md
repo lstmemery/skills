@@ -7,6 +7,8 @@ lease. Managed Engine launches, reducer adapters, native dispatch and
 backoff remain enforced. A gate refusal returns `decision_needed`; no new lease
 or pane effect is created. Resume retries the gates against current observations.
 
+- Host launches require an explicit resolved model; an unknown runtime default is
+  refused. Select a model explicitly before launching.
 - Host `gpt-6-astra` requires Matt's explicit approval of the exact preview token.
   Prefer `gpt-6.1-sol` when Astra is not approved. Jailed Astra needs no token.
 - Astra and Claude Opus require explicit effort at or below `xhigh`, including
@@ -33,7 +35,11 @@ A held lease remains held on refusal, so effect reconciliation stays possible.
 
 Run the usual `herdr-jobs.py run --manifest ... --policy ... --run-dir ...
 --preview` (or native dispatch preview). The host Astra job includes an
-`approval_token`. Present the proposed job and reason to Matt. After his explicit
+`approval_token`. Because preview is offline, every host job receives a token
+conditional on discovery resolving it to `gpt-6-astra`, including jobs requested
+by catalog display name. The token approves that Astra identity, not any other
+resolved model. Present the proposed job, conditional Astra identity, and reason
+to Matt. After his explicit
 approval, copy that token into that job's top-level `approval_token` field and
 launch with the same request. Do not approve a token on Matt's behalf.
 

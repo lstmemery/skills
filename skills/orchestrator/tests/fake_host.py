@@ -32,7 +32,8 @@ class FakeHost:
             raise JobError("unavailable_capability", self.fixture["preflight_error"])
         models = ({job["spec"]["job_id"]: job["resolved_model"] for job in existing["jobs"]
                    if job["resolved_model"] is not None} if existing else {})
-        models.update({job["job_id"]: job["model"] for job in request["jobs"] if job["model"]})
+        models.update({job["job_id"]: self.fixture.get("model_ids", {}).get(job["model"], job["model"])
+                       for job in request["jobs"] if job["model"]})
         return {"session_id": self.fixture.get("session_id", "fixture-session"),
                 "models": models,
                 "binding": {"jail_export": {"host_root": str(self.path.parent / "export"), "worker_root": "/worker-workspace"}}}

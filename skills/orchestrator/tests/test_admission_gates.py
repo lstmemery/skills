@@ -65,6 +65,22 @@ class AdmissionGatesTest(unittest.TestCase):
             with self.assertRaisesRegex(JobError, "stale or unreadable"):
                 self.store.acquire("codex", "gpt-6-luna", "new-job", 4)
 
+    def test_oversized_quota_integer_refuses_as_unreadable(self):
+        self.healthy_quota(10 ** 400)
+        with self.assertRaisesRegex(JobError, "stale or unreadable") as raised:
+            self.store.acquire("codex", "gpt-6-luna", "oversized", 4)
+        self.assertEqual(raised.exception.kind, "decision_needed")
+        self.assertEqual(self.store.status()["active_count"], 0)
+
+    def test_unresolved_host_default_refuses_before_reserving_a_lease(self):
+        self.healthy_quota()
+        for provider, runtime in (("codex", "codex"), ("claude", "claude-code"),
+                                  ("custom", "pi")):
+            with self.subTest(runtime=runtime), self.assertRaisesRegex(JobError, "explicit.*model"):
+                self.store.acquire(provider, "default", "unresolved-" + runtime, 4,
+                                   launch_context={"route": {"mode": "agent", "runtime": runtime}})
+        self.assertEqual(self.store.status()["active_count"], 0)
+
     def test_host_astra_requires_approval(self):
         spec = {"job_id": "research", "route": {"mode": "agent", "runtime": "codex"},
                 "model": "gpt-6-astra", "override": {"effort": "xhigh"}, "task": "Read paper A"}

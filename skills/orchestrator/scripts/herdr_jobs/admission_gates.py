@@ -30,7 +30,7 @@ def check_codex_quota():
         if not values or any(type(value) not in (int, float) or not math.isfinite(value)
                              or not 0 <= value <= 100 for value in values):
             raise ValueError("invalid quota windows")
-    except (OSError, UnicodeError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, JobError):
+    except (OSError, UnicodeError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, OverflowError, JobError):
         raise JobError("decision_needed", "Codex quota reading is stale or unreadable; launch refused") from None
     if min(values) <= 10:
         raise JobError("decision_needed", "Codex quota has 10% or less remaining in a window; launch refused")
@@ -91,6 +91,8 @@ def override_rules(path, now):
 
 def check_launch(provider, model, request_id, context, override_path, now):
     native_model, effort, jailed = launch_tuple(model, context)
+    if native_model == "default" and not jailed:
+        raise JobError("decision_needed", "host launches require an explicit resolved model")
     if native_model == "gpt-6-astra" and not jailed:
         supplied = context.get("approval_token")
         expected = approval_token(provider, model, request_id, context)

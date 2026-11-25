@@ -21,6 +21,17 @@ class AdmissionGateLaunchTest(unittest.TestCase):
         executable = self.jobs.root / "quota-fixture-bin" / "quota-axi"
         executable.write_text("#!/usr/bin/env python3\nprint(" + repr(json.dumps(payload)) + ")\n")
 
+    def test_unresolved_host_default_refuses_before_pane_effect(self):
+        fixture = self.jobs
+        fixture.write_jobs(1, provider="codex", effort="max")
+        policy = json.loads(fixture.policy.read_text())
+        del policy["model_ladder"]
+        fixture.policy.write_text(json.dumps(policy))
+        code, refused = fixture.call()
+        self.assertEqual(code, 5, refused)
+        self.assertIn("explicit resolved model", refused["message"])
+        self.assertFalse((fixture.root / "events.json").exists())
+
     def test_host_astra_preview_token_can_be_approved_for_exact_launch(self):
         fixture = self.jobs
         fixture.write_jobs(1, provider="codex", model="gpt-6-astra", effort="xhigh")
@@ -37,6 +48,25 @@ class AdmissionGateLaunchTest(unittest.TestCase):
         manifest["jobs"][0]["approval_token"] = token
         fixture.manifest.write_text(json.dumps(manifest))
         fixture.run = fixture.root / "approved-run"
+        code, launched = fixture.call()
+        self.assertEqual(code, 0, launched)
+        self.assertTrue(any(event["action"] == "start" for event in fixture.events()))
+
+    def test_catalog_display_name_preview_approves_resolved_astra(self):
+        fixture = self.jobs
+        fixture.write_jobs(1, provider="codex", model="Astra", effort="xhigh")
+        fixture.configure(model_ids={"Astra": "gpt-6-astra"})
+        code, preview = fixture.call(preview=True)
+        self.assertEqual(code, 0, preview)
+        token = preview["jobs"][0]["approval_token"]
+        self.assertRegex(token, r"^[0-9a-f]{64}$")
+        code, refused = fixture.call()
+        self.assertEqual(code, 5, refused)
+        self.assertIn("approval token", refused["message"])
+        manifest = json.loads(fixture.manifest.read_text())
+        manifest["jobs"][0]["approval_token"] = token
+        fixture.manifest.write_text(json.dumps(manifest))
+        fixture.run = fixture.root / "approved-alias-run"
         code, launched = fixture.call()
         self.assertEqual(code, 0, launched)
         self.assertTrue(any(event["action"] == "start" for event in fixture.events()))

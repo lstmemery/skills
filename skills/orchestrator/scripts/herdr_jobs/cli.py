@@ -154,11 +154,12 @@ def parse_coordinator_grades(values):
 
 
 def preview_approval_token(job, request_id):
-    model = normalize_model(job.get("model") or "default")
-    native_model, _, jailed = launch_tuple(model, job)
-    if native_model == "gpt-6-astra" and not jailed:
+    # Discovery is deliberately unavailable in offline preview. Offer a token
+    # explicitly for Astra, conditional on the eventual resolved identity.
+    _, _, jailed = launch_tuple(normalize_model(job.get("model") or "default"), job)
+    if not jailed:
         provider = normalize_provider(job.get("provider") or job["route"]["runtime"])
-        return approval_token(provider, model, request_id, job)
+        return approval_token(provider, "gpt-6-astra", request_id, job)
     return None
 
 

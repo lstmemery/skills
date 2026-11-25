@@ -88,7 +88,9 @@ class ContinuationTest(unittest.TestCase):
             "cwd": str(self.root), "output_expectation": "A report.", "writes_repository": False,
             "override": {"runtime": "codex", "instruction": "Use Codex for this fixture."}}]}))
         request = prepare(manifest, PACKAGE / "launch-policy.json")
-        self.capabilities = {"session_id": "fixture-session", "models": {}, "binding": {"fixture": True}}
+        self.capabilities = {"session_id": "fixture-session",
+                             "models": {"j1": request["jobs"][0]["model"]},
+                             "binding": {"fixture": True}}
         self.run = self.root / "run"
         with run_lock(self.run):
             engine = Engine(self.run, None, Deadline(30))
