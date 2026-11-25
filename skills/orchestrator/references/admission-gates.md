@@ -2,46 +2,64 @@
 
 `scripts/herdr_jobs/admission.py` applies
 `scripts/herdr_jobs/admission_gates.py` before reserving or reacquiring a launch
-lease. Managed Engine launches, reducer adapters, native dispatch and
-`herdr-admission.py acquire` use this boundary. Capacity and observed provider
-backoff remain enforced. A gate refusal returns `decision_needed`; no new lease
-or pane effect is created. Resume retries the gates against current observations.
+lease. Capacity and observed provider backoff remain enforced. A gate refusal
+returns `decision_needed`; no new lease or pane effect is created.
 
-- Host launches require an explicit resolved model; an unknown runtime default is
-  refused. Select a model explicitly before launching.
-- Host `gpt-6-astra` requires Matt's explicit approval of the exact preview token.
-  Prefer `gpt-6.1-sol` when Astra is not approved. Jailed Astra needs no token.
+- Host Astra (any version, `gpt-6-astra` and `gpt-6.2-astra` included) requires
+  Matt's explicit approval of the exact preview token. Any resolved or requested
+  name containing `astra` counts, so a catalog alias cannot hide the family. Only
+  an exact version can be approved: an unversioned alias gets no token and is
+  refused, and a token for one version never admits another. Prefer `gpt-6.2-sol`
+  when Astra is not approved. Jailed Astra needs no token.
 - Astra and Claude Opus require explicit effort at or below `xhigh`, including
   inside the jail. Implicit/`auto` effort cannot establish the ceiling. Luna
   `max` and Sol `max` remain allowed.
 - New Codex launches require more than 10% remaining in every reported window.
   The gate runs exactly `quota-axi --provider codex --json --no-credential-refresh`,
-  with a 10-second timeout. It requires one Codex provider, `state.stale: false`,
-  a nonempty windows array, and finite `percentRemaining` values in [0, 100].
-  Errors, stale/unknown state, invalid windows and unreadable output refuse
-  launch. Provider aliases share the check; a Codex runtime cannot evade it by
-  selecting another provider. Jailed Astra alone is exempt from this quota
-  check. Other jail routes retain the floor when they use Codex.
+  with a 10-second timeout. It requires one Codex provider, `state.status: "fresh"`,
+  `state.stale: false`, no error, a nonempty windows array, and finite
+  `percentRemaining` values in [0, 100]. Errors, stale/unknown state, invalid
+  windows and unreadable output refuse launch. Provider aliases share the check;
+  a Codex runtime cannot evade it by selecting another provider. Jailed Astra
+  alone is exempt from this quota check, by exact version ID. Other jail routes
+  retain the floor when they use Codex.
+- New host launches need an explicit resolved model; an unresolved default is refused.
 
-The supported managed jail adapter is preflight-attested as Codex Astra xhigh;
-its omitted model resolves to that tuple for these gates. This does not add a
-jail model selector or weaken preflight attestation. Running workers continue;
-restoring their accounting uses the existing internal `bypass_admission` path.
-That path is for restoring active worker leases, never authorizing a new launch.
-Every subsequent acquisition for launch rechecks policy even if a lease exists.
-A held lease remains held on refusal, so effect reconciliation stays possible.
+## Paths covered
+
+| Path | Gate |
+|---|---|
+| `run`, `add` (managed and native dispatch) | Approval and effort are checked after discovery and before the job is pinned in run state; a refusal leaves a preflight hold, so the same run directory accepts the corrected manifest |
+| Every launch effect, `resume`, requeue and bounded rate-limit retry | All gates rerun on each lease acquisition, including one already held |
+| `continue` (same-pane quota recovery) | All gates run before intent is journaled; a refusal sends nothing and keeps the recovery budget |
+| Reducer adapter | Admission and `start`/`prompt`/`jail` recheck; a refusal is an admission wait, retried on the next run |
+| `herdr-admission.py acquire` | All gates |
+| `herdr-admission.py release`, cleanup and finish | Free a slot only; the next launch is gated |
+| `local-lane.py` | Shared admission; the local pool uses no Codex quota |
+| `native-jail-runner.py` | Effort cap, and the floor for jailed Codex models other than Astra; a profile is refused because it hides both |
+| `codex-heartbeat.sh` | Its own floor precedes `resume`/`add` and the capacity nudge; the helper gates again. It ignores dated exceptions, so it can only be stricter |
+
+A refused job does not starve independent jobs: the call finishes one pass over
+the run, then reports the refusal. Running workers continue. Restoring their
+accounting uses the internal `bypass_admission` path, which never authorizes a
+launch. `jail-runner.py` accepts only the fixed default command that managed
+admission already gated; its tuple is preflight-attested as Codex Astra xhigh.
+These gates do not see commands typed into a pane by hand.
+
+A host Astra worker started before activation has no token, so `continue`
+refuses it; recover it manually.
 
 ## Exact-job approval
 
 Run the usual `herdr-jobs.py run --manifest ... --policy ... --run-dir ...
 --preview` (or native dispatch preview). The host Astra job includes an
-`approval_token`. Because preview is offline, every host job receives a token
-conditional on discovery resolving it to `gpt-6-astra`, including jobs requested
-by catalog display name. The token approves that Astra identity, not any other
-resolved model. Present the proposed job, conditional Astra identity, and reason
-to Matt. After his explicit
-approval, copy that token into that job's top-level `approval_token` field and
-launch with the same request. Do not approve a token on Matt's behalf.
+`approval_token` when it names an exact Astra version, by ID or by a display name
+that spells the version (`GPT-6.2 Astra`). Preview is offline, so launch compares
+the token with the version discovery resolves and refuses a difference. Other
+jobs, jailed jobs and unversioned Astra aliases show a null token.
+Present the proposed job, exact Astra version and reason to Matt. After his
+explicit approval, copy that token into that job's top-level `approval_token`
+field and launch with the same request. Do not approve a token on Matt's behalf.
 
 As in `tools/torrents/safe_delete.py`, the token is a SHA-256 digest of canonical
 JSON and is compared in constant time. It binds the request ID, provider,

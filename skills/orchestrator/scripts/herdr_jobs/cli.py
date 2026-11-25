@@ -6,8 +6,7 @@ import re
 from pathlib import Path
 import sys
 
-from .admission import normalize_model, normalize_provider
-from .admission_gates import approval_token, launch_tuple
+from .admission_gates import check_assignment, preview_token
 from .cleanup import cleanup_stale, close_workspace
 from .claude_trust import prune_trust as prune_claude_trust, trust_cwd as trust_claude_cwd
 from .codex_trust import ORCHESTRATOR_ROOT, prune_trust, trust_cwd as trust_codex_cwd
@@ -154,13 +153,18 @@ def parse_coordinator_grades(values):
 
 
 def preview_approval_token(job, request_id):
-    # Discovery is deliberately unavailable in offline preview. Offer a token
-    # explicitly for Astra, conditional on the eventual resolved identity.
-    _, _, jailed = launch_tuple(normalize_model(job.get("model") or "default"), job)
-    if not jailed:
-        provider = normalize_provider(job.get("provider") or job["route"]["runtime"])
-        return approval_token(provider, "gpt-6-astra", request_id, job)
-    return None
+    # Discovery is unavailable offline, so only an exact Astra version gets a
+    # token; launch compares it with the version that discovery resolves.
+    model = job.get("model") or "default"
+    return preview_token(Engine.provider_for(job, model), model, request_id, job)
+
+
+def check_new_assignments(request, capabilities):
+    """Refuse an unapprovable or over-cap job before it is pinned in run state."""
+    for job in request["jobs"]:
+        model = capabilities["models"].get(job["job_id"])
+        check_assignment(Engine.provider_for(job, model), model or "default",
+                         request["request_id"], job)
 
 
 def preview_runtime_argv(job):
@@ -354,6 +358,8 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed",
                 engine.transport = transport
                 capabilities = transport.preflight(preflight_request, existing=engine.state,
                                                    status_only=args.operation in ("status", "finish", "continue"))
+                if args.operation == "add" or not exists:
+                    check_new_assignments(request, capabilities)
             except (JobError, BudgetExpired) as error:
                 record_hold(root, preflight_request, error)
                 raise

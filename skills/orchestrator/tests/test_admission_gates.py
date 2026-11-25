@@ -12,7 +12,8 @@ PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
 from herdr_jobs.admission import AdmissionStore
-from herdr_jobs.admission_gates import approval_token
+from herdr_jobs.admission_gates import JAIL_DEFAULT_MODEL, approval_token, preview_token
+from herdr_jobs.model_ladder import load_ladder
 from herdr_jobs.records import JobError
 
 
@@ -22,7 +23,7 @@ class AdmissionGatesTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.store = AdmissionStore(self.root, clock=lambda: 1794787200.0)
-        self.quota = {"providers": [{"provider": "codex", "state": {"stale": False},
+        self.quota = {"providers": [{"provider": "codex", "state": {"status": "fresh", "stale": False},
                                     "windows": [{"percentRemaining": 70},
                                                 {"percentRemaining": 10}]}]}
         self.runner = patch("subprocess.run", return_value=subprocess.CompletedProcess(
@@ -41,8 +42,14 @@ class AdmissionGatesTest(unittest.TestCase):
             {"providers": [{"provider": "claude"}]},
             {"providers": [self.quota["providers"][0]] * 2},
         ]
-        for field, value in (("state", {"stale": True}), ("state", {}),
+        healthy = {"status": "fresh", "stale": False}
+        for field, value in (("state", {**healthy, "stale": True}), ("state", {}),
+                             ("state", {"stale": False}), ("state", {"status": "fresh"}),
+                             ("state", {**healthy, "error": "failed"}),
+                             *(("state", {**healthy, "status": status}) for status in
+                               ("stale", "unavailable", "auth_required", "rate_limited", "error", "unknown")),
                              ("windows", []), ("windows", [{}]),
+                             ("windows", [{"percentRemaining": 90}, {"percentRemaining": None}]),
                              ("windows", [{"percentRemaining": True}]),
                              ("windows", [{"percentRemaining": -1}]),
                              ("windows", [{"percentRemaining": 101}]),
@@ -88,8 +95,57 @@ class AdmissionGatesTest(unittest.TestCase):
             self.store.acquire("codex", "gpt-6-astra", "new-job", 4, launch_context=spec)
         self.assertEqual(self.store.status()["active_count"], 0)
 
+    ASTRA_NAMES = ("gpt-6-astra", "gpt-6.2-astra", "GPT-6.2-Astra", "GPT-6.2 Astra",
+                   "openai-codex/gpt-6.2-astra", "github-copilot/gpt-6.2-astra",
+                   "openrouter/openai/gpt-6.2-astra", "gpt-6.2-astra-2026-11-20", "gpt-7-astra",
+                   "Astra", "astra-latest", "Astra 6.2")
+
+    def test_every_host_astra_name_requires_approval(self):
+        self.healthy_quota()
+        for name in self.ASTRA_NAMES:
+            spec = {"route": {"mode": "agent", "runtime": "codex"}, "override": {"effort": "xhigh"}}
+            for model, context in ((name, spec), ("opaque-catalog-id", {**spec, "model": name}),
+                                   ("opaque-catalog-id", {**spec, "override": {"model": name, "effort": "high"}})):
+                with self.subTest(name=name, model=model), self.assertRaisesRegex(JobError, "approval token"):
+                    self.store.acquire("codex", model, "host", 4, "request", launch_context=context)
+        self.assertEqual(self.store.status()["active_count"], 0)
+
+    def test_every_astra_in_the_ladder_is_gated_on_the_host(self):
+        self.healthy_quota()
+        levels = load_ladder(PACKAGE / "model-ladder.csv")
+        astra = {choice["model"] for level in levels.values() for choice in level.values()
+                 if "astra" in choice["model"]}
+        self.assertTrue(astra)
+        for model in astra | {JAIL_DEFAULT_MODEL}:
+            spec = {"route": {"mode": "agent", "runtime": "codex"}, "model": model,
+                    "override": {"effort": "high"}}
+            with self.subTest(model=model), self.assertRaisesRegex(JobError, "approval token"):
+                self.store.acquire("codex", model, "host", 4, "request", launch_context=spec)
+            self.assertRegex(preview_token("codex", model, "request", spec), r"^[0-9a-f]{64}$")
+
+    def test_approval_for_one_astra_version_never_admits_another(self):
+        self.healthy_quota()
+        spec = {"route": {"mode": "agent", "runtime": "codex"}, "model": "GPT-6.2 Astra",
+                "override": {"effort": "xhigh"}}
+        spec["approval_token"] = preview_token("codex", "GPT-6.2 Astra", "request", spec)
+        with self.assertRaisesRegex(JobError, "approval token"):
+            self.store.acquire("codex", "gpt-6-astra", "wrong", 4, "request", launch_context=spec)
+        self.assertTrue(self.store.acquire("codex", "gpt-6.2-astra", "right", 4, "request",
+                                           launch_context=spec)["admitted"])
+
+    def test_unversioned_astra_alias_cannot_be_approved(self):
+        self.healthy_quota()
+        for name in ("Astra", "astra-latest"):
+            spec = {"effort": "xhigh"}
+            self.assertIsNone(preview_token("codex", name, "request", spec))
+            spec["approval_token"] = approval_token("codex", name, "request", spec)
+            with self.subTest(name=name), self.assertRaisesRegex(JobError, "exact version"):
+                self.store.acquire("codex", name, "alias", 4, "request", launch_context=spec)
+
     def test_frontier_effort_above_xhigh_or_implicit_refuses_everywhere(self):
-        for model, provider in (("gpt-6-astra", "codex"),
+        for model, provider in (("gpt-6-astra", "codex"), ("gpt-6.2-astra", "codex"),
+                                ("us.anthropic.claude-opus-5-5-v1:0", "amazon-bedrock"),
+                                ("Claude Opus 5.5", "github-copilot"),
                                 ("claude-opus-5-5", "claude"),
                                 ("anthropic/claude-opus-5-5", "claude"), ("opus", "claude")):
             for mode in ("agent", "jail"):
@@ -104,13 +160,13 @@ class AdmissionGatesTest(unittest.TestCase):
 
     def healthy_quota(self, remaining=10.01):
         self.run.return_value = subprocess.CompletedProcess([], 0, json.dumps({"providers": [
-            {"provider": "codex", "state": {"stale": False},
+            {"provider": "codex", "state": {"status": "fresh", "stale": False},
              "windows": [{"percentRemaining": remaining}]}]}), "")
 
     def test_luna_max_and_other_models_are_allowed_above_the_floor(self):
         self.healthy_quota()
         for provider, model, effort in (("openai-codex", "gpt-6-luna", "max"),
-                                        ("codex", "gpt-6.1-sol", "max"),
+                                        ("codex", "gpt-6.2-sol", "max"),
                                         ("claude", "claude-opus-5-5", "xhigh")):
             result = self.store.acquire(provider, model, model, 4,
                                         launch_context={"effort": effort})
@@ -119,16 +175,21 @@ class AdmissionGatesTest(unittest.TestCase):
     def test_jailed_astra_exempts_approval_and_quota_but_not_capacity(self):
         self.run.side_effect = FileNotFoundError()
         jailed = {"route": {"mode": "jail", "runtime": "codex"}, "effort": "xhigh"}
-        first = self.store.acquire("codex", "gpt-6-astra", "jail-a", 1, launch_context=jailed)
-        second = self.store.acquire("codex", "gpt-6-astra", "jail-b", 1, launch_context=jailed)
-        self.assertTrue(first["admitted"])
-        self.assertEqual((second["admitted"], second["reason"]), (False, "capacity"))
-        self.store.release("jail-a")
+        for model in ("gpt-6-astra", "gpt-6.2-astra"):
+            first = self.store.acquire("codex", model, "jail-a", 1, launch_context=jailed)
+            second = self.store.acquire("codex", model, "jail-b", 1, launch_context=jailed)
+            self.assertTrue(first["admitted"])
+            self.assertEqual((second["admitted"], second["reason"]), (False, "capacity"))
+            self.store.release("jail-a")
         default = self.store.acquire("codex", "default", "jail-default", 1,
                                      launch_context={"route": jailed["route"]})
         self.assertTrue(default["admitted"])
         with self.assertRaisesRegex(JobError, "stale or unreadable"):
             self.store.acquire("codex", "gpt-6-luna", "jailed-luna", 4, launch_context=jailed)
+        # A family resemblance is enough to refuse, never enough to exempt.
+        with self.assertRaisesRegex(JobError, "stale or unreadable"):
+            self.store.acquire("codex", "gpt-6-luna", "renamed", 4,
+                               launch_context={**jailed, "model": "gpt-6.2-astra"})
 
     def test_approval_is_bound_to_exact_task_tuple_and_request(self):
         self.healthy_quota()
@@ -217,6 +278,23 @@ class AdmissionGatesTest(unittest.TestCase):
         with self.assertRaisesRegex(JobError, "10%"):
             self.store.acquire("custom", "gpt-6-luna", "new-job", 4,
                                launch_context={"route": {"mode": "agent", "runtime": "codex"}})
+
+    def test_codex_pool_aliases_cannot_escape_the_floor(self):
+        for provider, model, runtime in (("openai-codex", "gpt-6-luna", "pi"),
+                                         ("openai", "gpt-6-luna", "openai"),
+                                         ("claude", "openai-codex/gpt-6-luna", "omp")):
+            with self.subTest(provider=provider, model=model), self.assertRaisesRegex(JobError, "10%"):
+                self.store.acquire(provider, model, "alias", 4,
+                                   launch_context={"route": {"mode": "agent", "runtime": runtime}})
+
+    def test_release_frees_the_slot_but_not_the_gate(self):
+        self.healthy_quota()
+        self.store.acquire("codex", "gpt-6-luna", "held", 1)
+        self.store.release("held")
+        self.healthy_quota(10)
+        with self.assertRaisesRegex(JobError, "10%"):
+            self.store.acquire("codex", "gpt-6-luna", "next", 1)
+        self.assertEqual(self.store.status()["active_count"], 0)
 
     def test_ambiguous_quota_json_refuses(self):
         self.run.return_value = subprocess.CompletedProcess([], 0,

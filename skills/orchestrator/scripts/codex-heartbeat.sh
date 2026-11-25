@@ -176,7 +176,8 @@ PY_CONTINUE
       if [ ! -f "$until_f" ]; then
         echo "$now" > "$until_f"; log "CAPACITY $j $p backoff=300s"; wake "$j hit Codex model capacity, auto-continue in five minutes"
       fi
-      if [ ! -f "$until_f.sent" ] && [ "$now" -ge "$(( $(cat "$until_f") + 300 ))" ]; then
+      # A capacity nudge restarts Codex work, so it obeys the same quota floor.
+      if [ "${qleft:--1}" -gt 10 ] && [ ! -f "$until_f.sent" ] && [ "$now" -ge "$(( $(cat "$until_f") + 300 ))" ]; then
         if "$HERDR" pane send-text "$p" "$CAPACITY_MSG" && sleep "${HEARTBEAT_SEND_DELAY:-2}" && "$HERDR" pane send-keys "$p" Enter; then
           touch "$until_f.sent"; log "continued $j $p"; wake "$j continued after capacity wait"
         else

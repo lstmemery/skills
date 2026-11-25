@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from herdr_jobs.admission import AdmissionStore
+from herdr_jobs.admission_gates import JAIL_DEFAULT_EFFORT, LaunchRefused
 from herdr_jobs.records import JobError, fields, identifier, load_json, now, save, text, version
 
 
@@ -22,6 +24,43 @@ def resolve_launcher(argv0, which=shutil.which):
     if not path:
         raise JobError("unavailable_capability", f"{LAUNCHER} is not on PATH")
     return path
+
+
+def check_gates(options, attempt_id):
+    """Apply the shared launch gates to every model and effort the options name.
+
+    Jailed Astra needs no approval and no quota; the effort cap still applies,
+    and any other jailed Codex model keeps the quota floor.
+    """
+    models, efforts = [], []
+    flags = {"-m": "model", "--model": "model", "-c": "config", "--config": "config",
+             "-p": "profile", "--profile": "profile"}
+    items = iter(options)
+    for item in items:
+        name, separator, value = item.partition("=")
+        if name in flags:
+            kind = flags[name]
+            value = value if separator else next(items, "")
+        elif item[:2] in flags and not item.startswith("--"):
+            kind, value = flags[item[:2]], item[2:]
+        else:
+            continue
+        if kind == "config":
+            key, _, value = value.partition("=")
+            kind = {"model": "model", "profile": "profile",
+                    "model_reasoning_effort": "effort"}.get(key.strip())
+            value = value.strip().strip("\"'")
+        if kind == "profile":
+            raise LaunchRefused("a jail profile hides its model and effort; name them explicitly")
+        if kind == "model":
+            models.append(value)
+        elif kind == "effort":
+            efforts.append(value)
+    store = AdmissionStore()
+    for model in models or ["default"]:
+        for effort in efforts or [JAIL_DEFAULT_EFFORT]:
+            store.check_launch("codex", model, attempt_id,
+                               {"route": {"mode": "jail", "runtime": "codex"}, "effort": effort})
 
 
 def prepare_scratch(request, cwd, task=None):
@@ -73,6 +112,7 @@ def execute(request, run_process=subprocess.run, which=shutil.which):
     text(argv[-1], "task")
     exit_path = text(request["exit_path"], "exit path", 4096)
     try:
+        check_gates(argv[5:-1], request["attempt_id"])
         launcher = resolve_launcher(argv[0], which)
         root, rewrite = prepare_scratch(request, cwd, argv[-1])
     except (JobError, OSError):

@@ -14,7 +14,7 @@ def install_quota_fixture(bin_dir):
         "#!/usr/bin/env python3\n"
         "import json, sys\n"
         "assert sys.argv[1:] == ['--provider', 'codex', '--json', '--no-credential-refresh']\n"
-        "print(json.dumps({'providers': [{'provider': 'codex', 'state': {'stale': False}, "
+        "print(json.dumps({'providers': [{'provider': 'codex', 'state': {'status': 'fresh', 'stale': False}, "
         "'windows': [{'percentRemaining': 100}]}]}))\n")
     executable.chmod(0o700)
 

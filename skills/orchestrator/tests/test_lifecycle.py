@@ -329,6 +329,53 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(transport.started, ["job-1"])
         self.assertEqual(second.state["jobs"][0]["admission_wait"]["reason"], "backoff")
 
+    def test_gate_refusal_leaves_no_pending_effect_and_is_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            isolate_admission_state(self, Path(directory) / "admission")
+            quota = Path(directory) / "quota-fixture-bin" / "quota-axi"
+            healthy = quota.read_text()
+            admission = AdmissionStore(state_dir=Path(directory) / "admission")
+            transport = FakeNativeTransport()
+            started = []
+            effect = transport.effect
+
+            def recorded(action, current_job, prompt):
+                if action in ("split", "start"):
+                    started.append(action)
+                if action == "split":
+                    # Quota falls after the first admission: start must recheck.
+                    quota.write_text(healthy.replace("100}", "10}"))
+                return effect(action, current_job, prompt)
+
+            transport.effect = recorded
+            request = {"request_id": "gated-run", "policy": {"provider_admission": {
+                "default_provider_cap": 4, "provider_caps": {}, "default_backoff_seconds": 60}},
+                "jobs": [{"job_id": "gated", "task_kind": "ordinary",
+                          "route": {"mode": "agent", "runtime": "codex"}, "model": "codex/model-1",
+                          "task": "Do it.", "output_expectation": "Done.",
+                          "cwd": directory, "kind": "codex"}]}
+
+            def attempt():
+                return run(request, store=StateStore(Path(directory) / "run/state.json"),
+                           effect_port=NativeHerdrAdapter(transport=transport,
+                                                          admission_service=AdmissionService(admission)),
+                           max_steps=20).state["jobs"][0]
+
+            quota.write_text(healthy.replace("100}", "10}"))
+            held = attempt()
+            self.assertEqual(started, [])
+            self.assertIsNone(held["pending_effect"])
+            self.assertIn("10%", held["admission_wait"]["reason"])
+            quota.write_text(healthy)
+            held = attempt()
+            self.assertEqual(started, ["split"])
+            self.assertIsNone(held["pending_effect"])
+            self.assertIn("10%", held["admission_wait"]["reason"])
+            self.assertEqual(admission.status()["active_count"], 0)
+            quota.write_text(healthy)
+            attempt()
+            self.assertEqual(started, ["split", "start"])
+
     def test_resolved_model_rate_limit_blocks_a_following_run_through_shared_admission(self):
         class ResolvedModelTransport(FakeNativeTransport):
             def __init__(self):

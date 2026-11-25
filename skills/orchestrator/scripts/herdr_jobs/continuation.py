@@ -67,6 +67,9 @@ def continue_job(engine, job_id, reconciliation_path=None):
         engine.checkpoint()
     if evidence["reset_at"] > evidence["observed_at"]:
         raise JobError("decision_needed", "parsed Codex reset has not passed")
+    # Policy precedes the call-budget check and intent: a refusal spends nothing.
+    engine.admission.check_launch(job["provider"], job["admission_model"],
+                                  engine.state["request"]["request_id"], job["spec"])
     if engine.deadline.remaining() <= 2:
         raise JobError("unavailable_capability", "insufficient call budget for delayed continuation")
     reconciliation = (recovery_reconciliation(reconciliation_path, engine, job, evidence)

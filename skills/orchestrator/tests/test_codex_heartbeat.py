@@ -213,6 +213,19 @@ class HeartbeatReplayTest(unittest.TestCase):
         self.assertEqual(sent[0][2], 'ws:1')
         self.assertTrue((self.run / 'capacity-a.until.sent').exists())
 
+    def test_capacity_nudge_waits_below_the_quota_floor(self):
+        (self.root / 'pane.txt').write_text(
+            'Selected model is at capacity. Please try a different model.')
+        window = self.config['quota']['providers'][0]['windows'][0]
+        self.replay()
+        window['percentRemaining'] = 10
+        self.replay(RESET + 300)
+        self.assertFalse(any(a[1].startswith('send-') for a in self.calls('pane')))
+        window['percentRemaining'] = 50
+        self.replay(RESET + 600)
+        self.assertEqual([a[1] for a in self.calls('pane') if a[1].startswith('send-')],
+                         ['send-text', 'send-keys'])
+
     def test_wrapped_capacity_banner_is_detected(self):
         (self.root / 'pane.txt').write_text(
             'Selected model is at\ncapacity. Please try a different\nmodel.')

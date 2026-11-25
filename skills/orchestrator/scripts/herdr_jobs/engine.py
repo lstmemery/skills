@@ -8,6 +8,7 @@ import uuid
 
 from .codex_model import codex_model_pin, ready_for_prompt, verified_model
 from .continuation import record_continuation_working
+from .admission_gates import LaunchRefused
 from .admission import AdmissionStore, backoff_delay, dispatch_lease_id, normalize_model, normalize_provider
 from .edit_scope import declared_brief_contract
 from .records import (MAX_RECEIPT_ARTIFACTS, JobError, atomic_bytes, bounded_file, digest, encoded, fields,
@@ -1874,6 +1875,7 @@ class Engine:
             while True:
                 self.deadline.check()
                 observed_in_launch = set()
+                refused = None
                 if not status_only:
                     for job in self.state["jobs"]:
                         if (job["settled"] or job["workspace_closed"]
@@ -1882,8 +1884,16 @@ class Engine:
                         active_count = sum(self.active(item) for item in self.state["jobs"])
                         if job["phase"] == "pending" and active_count >= self.state["request"]["concurrency"]:
                             continue
-                        self.launch(job)
+                        refusal = None
+                        try:
+                            self.launch(job)
+                        except LaunchRefused as error:
+                            # Independent jobs still get this pass; report after it.
+                            refusal = error
+                            refused = refused or error
                         self.observe(job)
+                        if refusal is not None:
+                            job["issue"] = str(refusal)
                         self.checkpoint()
                         observed_in_launch.add(job["spec"]["job_id"])
                 for job in self.state["jobs"]:
@@ -1893,6 +1903,8 @@ class Engine:
                     self.observe(job)
                     self.restore_active_admission(job)
                     self.checkpoint()
+                if refused is not None:
+                    raise refused
                 if all(job["settled"] for job in self.state["jobs"]):
                     return
                 if not wait_for_active:

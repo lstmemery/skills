@@ -476,7 +476,8 @@ never touches the live `/var/lib/pii-jail/work`; the jail sees only
 `<scratch_root>/work` as `/work`, not the leased worktree (the cwd is host-side
 only; jail mounts are unchanged). It executes without a shell in the declared
 cwd and writes an attempt-bound exit record even when launch fails: a missing
-launcher or refused scratch root records exit code 127 and then re-raises. A
+launcher, refused scratch root or
+[launch-gate](admission-gates.md) refusal records exit code 127 and then re-raises. A
 relative `scratch_root` resolves against the request cwd. The coordinator observes the foreground process and verifies the exit
 record, worker result, and requested checks; a zero exit alone is not task
 acceptance. This helper does not grant edit, commit, or deployment authority.

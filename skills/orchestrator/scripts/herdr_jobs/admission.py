@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .records import (JobError, atomic_bytes, encoded, fields, identifier, integer,
                       load_json, policy_record, save, text, version)
 from .model_ladder import billing_pool
-from .admission_gates import approval_token, check_launch
+from .admission_gates import check_launch, preview_token
 
 
 STATE_NAME = "provider-admission.json"
@@ -465,6 +465,13 @@ class AdmissionStore:
         state["backoffs"] = retained
         return changed
 
+    def check_launch(self, provider, model, run_id, launch_context=None):
+        """Apply launch policy without reserving or changing a lease."""
+        check_launch(normalize_provider(provider), text(model, "model", 200), run_id,
+                     launch_context or {},
+                     os.environ.get("ORCHESTRATOR_ADMISSION_OVERRIDE_FILE")
+                     or self.state_dir / "admission-overrides.json", self.clock())
+
     def acquire(self, provider, model, lease_id, cap, run_id=None, bypass_admission=False,
                 pending_effect=None, launch_context=None):
         provider_key = normalize_provider(provider)
@@ -475,9 +482,7 @@ class AdmissionStore:
         if pending_effect is not None:
             pending_effect = self._validate_pending_effect(pending_effect)
         if not bypass_admission:
-            check_launch(provider_key, model_key, run_id, launch_context or {},
-                         os.environ.get("ORCHESTRATOR_ADMISSION_OVERRIDE_FILE")
-                         or self.state_dir / "admission-overrides.json", self.clock())
+            self.check_launch(provider, model, run_id, launch_context)
         with self._locked():
             state = self._load()
             now = self.clock()
@@ -694,8 +699,8 @@ def main(argv=None):
             if args.approve_token is not None:
                 context["approval_token"] = args.approve_token
             if args.dry_run:
-                result = {"dry_run": True, "approval_token": approval_token(
-                    provider, normalize_model(args.model), args.run_id or args.lease_id, context)}
+                result = {"dry_run": True, "approval_token": preview_token(
+                    provider, args.model, args.run_id or args.lease_id, context)}
             else:
                 result = store.acquire(provider, args.model, args.lease_id, cap, args.run_id,
                                        launch_context=context)

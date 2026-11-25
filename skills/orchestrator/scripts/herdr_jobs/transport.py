@@ -16,6 +16,7 @@ from .records import (JobError, digest, fields, integer, load_json, parse_json, 
                       effort_arguments, validate_effort, validate_protected_paths, validate_required_context,
                       validate_writer_intent, version)
 from .admission import rate_limit_from_output
+from .admission_gates import JAIL_DEFAULT_EFFORT, JAIL_DEFAULT_MODEL
 from .retry import codex_retry_cli_args, validate_codex_retry_provider, validate_pi_project_settings
 from .worktrees import verify_repository_worktree, verify_repository_checkout
 from .model_ladder import billing_pool, provider_arguments, validate_provider_harness
@@ -405,9 +406,10 @@ class NativeTransport:
                     raise JobError("unavailable_capability", "jail default model/effort attestation is missing")
                 fields(attestation, ["verified", "harness", "model", "effort"], label="jail_default")
                 if (attestation["verified"] is not True or attestation["harness"] != "codex"
-                        or attestation["model"] != "gpt-6.2-astra" or attestation["effort"] != "xhigh"):
-                    raise JobError("unavailable_capability",
-                                   "jail default is not verified as gpt-6.2-astra at xhigh effort")
+                        or attestation["model"] != JAIL_DEFAULT_MODEL
+                        or attestation["effort"] != JAIL_DEFAULT_EFFORT):
+                    raise JobError("unavailable_capability", "jail default is not verified as "
+                                   f"{JAIL_DEFAULT_MODEL} at {JAIL_DEFAULT_EFFORT} effort")
                 validate_required_context(job.get("required_context"), base=job["cwd"],
                                           require_test_fixture=True, jail_visible=True)
             elif runtime not in available and not (runtime == "pi" and shutil.which("pi")):

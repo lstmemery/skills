@@ -80,24 +80,27 @@ class ContinuationTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         isolate_admission_state(self, self.root / "admission")
+        self.start_run({"runtime": "codex", "instruction": "Use Codex for this fixture."})
+
+    def start_run(self, override, name="run", restored=False):
         task = self.root / "task.md"
         task.write_text("Finish the assigned fixture report.")
         manifest = self.root / "manifest.json"
         manifest.write_text(json.dumps({"schema_version": 1, "request_id": "quota-fixture", "jobs": [{
             "job_id": "j1", "name": "Fixture", "task_kind": "ordinary", "task_file": str(task),
             "cwd": str(self.root), "output_expectation": "A report.", "writes_repository": False,
-            "override": {"runtime": "codex", "instruction": "Use Codex for this fixture."}}]}))
+            "override": override}]}))
         request = prepare(manifest, PACKAGE / "launch-policy.json")
         self.capabilities = {"session_id": "fixture-session",
                              "models": {"j1": request["jobs"][0]["model"]},
                              "binding": {"fixture": True}}
-        self.run = self.root / "run"
+        self.run = self.root / name
         with run_lock(self.run):
             engine = Engine(self.run, None, Deadline(30))
             engine.initialize(request, self.capabilities, None)
             job = engine.state["jobs"][0]
             job.update(phase="submitted", pane_id="owned:1", workspace_id="workspace:1")
-            engine.acquire_admission(job)
+            engine.acquire_admission(job, bypass_admission=restored)
             engine.checkpoint()
         self.original = load_json(self.run / "state.json")["jobs"][0]
         self.pane = PaneFixture()
@@ -175,6 +178,32 @@ class ContinuationTest(unittest.TestCase):
         self.assertEqual(intent["reconciliation"], record)
         self.assertEqual(job["rate_limit_recoveries"], 1)
         self.assertEqual(result["jobs"][0]["continuation_count"], 1)
+
+    def test_policy_refusal_sends_nothing_and_keeps_the_recovery_budget(self):
+        quota = self.root / "quota-fixture-bin" / "quota-axi"
+        healthy = quota.read_text()
+        for replacement in (healthy.replace("100}", "10}"), healthy.replace("'stale': False", "'stale': True"),
+                            "#!/bin/sh\nexit 1\n"):
+            quota.write_text(replacement)
+            code, result = self.call()
+            self.assertEqual(code, 5, result)
+            self.assertIn("launch refused", result["message"])
+            job = load_json(self.run / "state.json")["jobs"][0]
+            self.assertEqual(job["rate_limit_recoveries"], 0)
+            self.assertIsNone(job["pending_effect"])
+            self.assertEqual(self.pane.events, [])
+        quota.write_text(healthy)
+        code, result = self.call()
+        self.assertEqual(code, 0, result)
+
+    def test_continuation_of_an_unapproved_astra_worker_is_refused(self):
+        # A worker started before activation carries no token.
+        self.start_run({"runtime": "codex", "provider": "codex", "model": "gpt-6.2-astra",
+                        "effort": "xhigh", "instruction": "Use Astra."}, name="astra", restored=True)
+        code, result = self.call()
+        self.assertEqual(code, 5, result)
+        self.assertIn("approval token", result["message"])
+        self.assertEqual(self.pane.events, [])
 
     def test_supervised_followup_keeps_the_recovery_fence(self):
         code, result = self.call("status", extra=["--defer-quota-recovery"])
