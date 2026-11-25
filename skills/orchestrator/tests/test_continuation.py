@@ -199,15 +199,25 @@ class ContinuationTest(unittest.TestCase):
             job.update(phase=phase, pane_id=pane, workspace_id=workspace)
             with self.subTest(phase=phase):
                 self.assertTrue(engine.acquire_admission(job))
-        # A bounded retry of a launched job is the same job, not a new one.
-        job.update(phase="pending", pane_id=None, workspace_id=None,
-                   history=[{"action": "rate_limit_retry", "attempt_id": "earlier"}])
-        self.assertTrue(engine.acquire_admission(job))
-        # Before the first launch effect a refusal frees the slot it was holding.
-        job.update(history=[])
+        # A retry is a fresh worker. Before its first launch effect a refusal frees
+        # the slot it was holding; the old attempt's effects do not exempt it.
+        job.update(phase="pending", pane_id=None,
+                   history=[{"action": action, "attempt_id": "earlier"}
+                            for action in ("split", "move", "start", "rate_limit_retry")])
         self.assertFalse(engine.acquire_admission(job))
+        self.assertEqual(job["admission_wait"]["reason"], "policy")
         self.assertEqual(engine.admission.status()["active_count"], 0)
         self.assertFalse(job["admission_acquired"])
+
+    def test_rate_limit_retry_of_an_unapproved_astra_is_held(self):
+        self.start_run({"runtime": "codex", "provider": "codex", "model": "gpt-6.2-astra",
+                        "effort": "xhigh", "instruction": "Use Astra."}, name="astra", restored=True)
+        engine = Engine(self.run, None, Deadline(30))
+        engine.load()
+        job = engine.state["jobs"][0]
+        job.update(phase="pending", pane_id=None, admission_acquired=False)
+        self.assertFalse(engine.acquire_admission(job))
+        self.assertEqual(job["admission_wait"]["reason"], "assignment")
 
     def test_running_astra_worker_without_a_token_continues(self):
         # A worker started before activation carries no token.

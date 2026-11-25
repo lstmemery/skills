@@ -1,30 +1,35 @@
 # Launch admission gates
 
 `scripts/herdr_jobs/admission.py` applies
-`scripts/herdr_jobs/admission_gates.py` to a new job, once, before its first
+`scripts/herdr_jobs/admission_gates.py` to each new worker, once, before its first
 launch effect. Capacity and observed provider backoff remain enforced. A refusal
 creates no lease or pane effect and releases a lease reserved just before it.
-Running workers continue: a job that has begun launching finishes, is continued,
-nudged, restored or retried without these gates.
+Running workers continue: an attempt that has begun launching finishes, is
+continued, nudged or restored without these gates. A rate-limit retry starts a
+fresh worker, so its attempt passes them again with the job's own approval.
 
 - Host Astra (any version, `gpt-6-astra` and `gpt-6.2-astra` included) requires
   Matt's explicit approval of the exact preview token. Any resolved or requested
   name with `astra` as a whole word counts, wherever it appears, so a catalog
-  alias or suffix cannot hide the family. Only an exact version, optionally with
+  alias or suffix cannot hide the family. A family glued to other letters
+  (`astramax`, `claude-opusplus`) is outside the whole-word rule and is not
+  matched; digits and punctuation are boundaries (`astra2`, `opus5`). Only an exact version, optionally with
   a `-YYYY-MM-DD` date, can be approved: other names get no token and are
   refused, and a token for one version never admits another. Prefer
   `gpt-6.2-sol` when Astra is not approved. Jailed Astra needs no token.
 - Astra and Claude Opus (`astra`, `opus` or `opusplan` as a whole word) require
   explicit effort at or below `xhigh`, including inside the jail; pass `xhigh`
   if a route defaults higher. Implicit/`auto` effort and a `max`/`ultra` suffix
-  in the name are refused. Luna `max` and Sol `max` remain allowed.
+  after the family word are refused; a provider prefix does not count. Luna `max` and Sol `max` remain allowed.
 - New Codex launches require more than 10% remaining in every reported window.
   The gate runs exactly `quota-axi --provider codex --json --no-credential-refresh`
   at most once per call, for at most 10 seconds and half of the call's remaining
   budget. It requires one Codex provider, `state.status: "fresh"`,
   `state.stale: false`, no error, a nonempty windows array, and finite
   `percentRemaining` values in [0, 100]. Errors, stale/unknown state, invalid
-  windows and unreadable output refuse every Codex launch in that call. Provider
+  windows and unreadable output refuse every Codex launch in that call. A healthy
+  reading serves the whole call, so quota that falls meanwhile is overshot by at
+  most the launches concurrency allows; an observed provider limit discards it. Provider
   aliases share the check; a Codex runtime cannot evade it by selecting another
   provider. In managed admission jailed Astra alone is exempt, by exact version.
 - New host launches need an explicit resolved model; an unresolved default is refused.
@@ -35,7 +40,8 @@ nudged, restored or retried without these gates.
 |---|---|
 | `run`, `add` (managed and native dispatch) | Approval and effort are checked after discovery and before the job is pinned in run state; a refusal leaves one preflight hold, so the same run directory accepts the corrected manifest |
 | First launch effect, on `run`, `add` or `resume` | All gates |
-| Later launch effects, `continue`, bounded rate-limit retry, restored leases | None: the job is no longer new |
+| First launch effect of a bounded rate-limit retry | All gates |
+| Later launch effects, `continue`, heartbeat nudge, restored leases | None: the worker is no longer new |
 | Reducer adapter | All gates at the first admission |
 | `herdr-admission.py acquire` | All gates |
 | `herdr-admission.py release`, cleanup and finish | Free a slot only; the next launch is gated |
@@ -44,20 +50,24 @@ nudged, restored or retried without these gates.
 | `codex-heartbeat.sh` | Its own floor precedes `resume`/`add`, and the helper gates again. It ignores dated exceptions, so it can only be stricter |
 
 A job refused at launch stays pending without a lease and shows
-`admission_wait.reason: "policy"` with the reason in `detail`. Like a capacity
+`admission_wait.reason: "policy"`, or `"assignment"` when waiting cannot cure it,
+with the reason in `detail`. Like a capacity
 wait it is not a task failure: independent jobs proceed, `resume` and `status`
 succeed, and the hold clears when a later call finds the job admissible. `run`
 and `add` return `decision_needed` only for a job they were asked to launch,
-with `refusal: "assignment"` (waiting cannot cure it) or `"policy"`. A held job
-can be cancelled through `finish`.
+with `refusal: "assignment"` or `"policy"`. A held job can be cancelled through
+`finish`; for a held retry that also verifies its previous worker inactive and
+closes that workspace.
 
 The heartbeat cannot approve Astra. It skips a backlog route refused as an
 assignment until that route or task changes, leaving one hold and one wake, and
-the route stays pending in `ORDER` until the coordinator acts.
+the route stays pending in `ORDER` until the coordinator acts. While a run has a
+job held by policy, the heartbeat adds no further backlog for that provider.
 
 `jail-runner.py` accepts only the fixed default command that managed admission
 already gated; its tuple is preflight-attested as Codex Astra xhigh. These gates
-do not see commands typed into a pane by hand.
+do not see commands typed into a pane by hand, and they trust saved run state: a
+hand-edited `state.json` is outside the threat model.
 
 ## Exact-job approval
 

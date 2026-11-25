@@ -44,6 +44,11 @@ class QuotaProbe:
         self.refusal = None
         self.done = False
 
+    def expire(self):
+        """Forget a healthy reading once a provider limit contradicts it."""
+        if self.refusal is None:
+            self.done = False
+
     def __call__(self):
         if not self.done:
             # The other half is left for independent jobs in the same pass.
@@ -166,9 +171,11 @@ def override_rules(path, now):
 
 def check_effort(names, effort):
     """Cap Astra and Opus at xhigh, inside and outside the jail."""
-    capped = [name for name in names if CAPPED_FAMILY.search(name)]
-    if capped and (effort not in CAPPED_EFFORTS
-                   or any(OVER_CAP_SUFFIX.search(name) for name in capped)):
+    # Only what follows the family word is an effort suffix; a provider prefix is not.
+    suffixes = [name[[*CAPPED_FAMILY.finditer(name)][-1].end():] for name in names
+                if CAPPED_FAMILY.search(name)]
+    if suffixes and (effort not in CAPPED_EFFORTS
+                     or any(OVER_CAP_SUFFIX.search(suffix) for suffix in suffixes)):
         raise LaunchRefused("Astra and Claude Opus require explicit effort at or below xhigh", "assignment")
 
 

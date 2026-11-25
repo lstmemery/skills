@@ -18,7 +18,7 @@ from .records import (MAX_RECEIPT_ARTIFACTS, JobError, atomic_bytes, bounded_fil
 from .retry import prepare_pi_run_profile
 from .local_lane import local_lane_instruction
 from .security import contains_secret_material
-from .transport import BudgetExpired, EffectUnknown, RateLimited
+from .transport import BudgetExpired, EffectUnknown, ForeignWorker, RateLimited
 from .model_ladder import billing_pool
 from .lifecycle import JobLifecycle, is_untrusted_cwd_issue
 from .worker_records import (DispositionInput, WorkerIdentity, record_disposition,
@@ -33,14 +33,28 @@ from .ticket_comments import TicketComments
 
 PHASES = {"pending", "split", "moved", "retry_ready", "ready", "submitted", "failed"}
 WORKER_DISPOSITIONS = {"completed", "blocked", "failed", "cancelled"}
-LAUNCH_ACTIONS = {"split", "move", "retry_setup", "start", "prompt", "jail", "submitted", "rate_limit_retry"}
+LAUNCH_ACTIONS = {"split", "move", "retry_setup", "start", "prompt", "jail"}
+POLICY_WAITS = ("policy", "assignment")
 
 
 def never_launched(job):
-    """True until a job's first launch effect; only such a job is a new launch."""
-    return (job.get("phase", "pending") == "pending" and not job.get("pane_id") and not job.get("workspace_id")
-            and (job.get("pending_effect") or {}).get("action") not in LAUNCH_ACTIONS
-            and not any(item.get("action") in LAUNCH_ACTIONS for item in job.get("history", ())))
+    """True until the current attempt's first launch effect.
+
+    Only such an attempt is a new launch. A rate-limit retry starts a fresh
+    worker, so its attempt is new; a workspace ID may remain from the old one.
+    """
+    return (job.get("phase", "pending") == "pending" and not job.get("pane_id")
+            and (job.get("pending_effect") or {}).get("action") not in LAUNCH_ACTIONS)
+
+
+def owned_attempt(job):
+    """The job as its last attempt with a pane, when a fresh retry has none."""
+    retry = next((item for item in reversed(job["history"]) if item.get("action") == "rate_limit_retry"), None)
+    if job["pane_id"] is not None or retry is None:
+        return job
+    return {**job, "phase": "submitted", "pending_effect": None,
+            **{key: retry[key] for key in ("attempt_id", "agent_name", "pane_id", "host_output",
+                                           "worker_output", "exit_record")}}
 
 
 class Engine:
@@ -140,14 +154,14 @@ class Engine:
         if self.owned_admission_lease(job) is not None:
             self.admission.release(job["admission_lease_id"])
         job["admission_acquired"] = False
-        job["admission_wait"] = {"reason": "policy", "detail": str(error), "provider": job["provider"],
+        job["admission_wait"] = {"reason": error.refusal, "detail": str(error), "provider": job["provider"],
                                  "provider_active": self.admission.status(job["provider"])["active_count"],
                                  "cap": self.provider_cap(job["provider"]), "retry_at": None}
         self.held[job["spec"]["job_id"]] = error
 
     def refresh_hold(self, job):
         """Drop a policy hold that no longer applies to a job waiting for concurrency."""
-        if (job["admission_wait"] or {}).get("reason") != "policy":
+        if (job["admission_wait"] or {}).get("reason") not in POLICY_WAITS:
             return
         try:
             self.admission.check_launch(job["provider"], job["admission_model"],
@@ -201,6 +215,8 @@ class Engine:
         if job["rate_limit_recoveries"] >= 1:
             job["issue"] = "provider usage limit persisted after the single bounded recovery; coordinator review required"
             return False
+        if self.quota_probe is not None:
+            self.quota_probe.expire()
         previous = {"attempt_id": job["attempt_id"], "agent_name": job["agent_name"],
                     "host_output": job["host_output"], "worker_output": job["worker_output"],
                     "exit_record": job["exit_record"], "pane_id": job["pane_id"]}
@@ -660,7 +676,7 @@ class Engine:
             if job["admission_wait"] is not None:
                 wait = fields(job["admission_wait"], ["reason", "provider", "provider_active", "cap", "retry_at"],
                               ["detail"], label="admission wait")
-                if wait["reason"] not in ("capacity", "backoff", "policy"):
+                if wait["reason"] not in ("capacity", "backoff", *POLICY_WAITS):
                     raise JobError("conflict", "stored admission wait reason is invalid")
                 if "detail" in wait:
                     text(wait["detail"], "admission wait detail", 2000)
@@ -1340,20 +1356,33 @@ class Engine:
         pending = job["pending_effect"]
         if pending is not None and not (recorded and pending["action"] == "workspace_close"):
             raise JobError("decision_needed", "cannot cancel a job with an unresolved external effect")
-        never_launched = (job["phase"] == "pending" and job["pane_id"] is None
-                          and job["workspace_id"] is None and not job["history"])
+        # A held retry has no worker of its own; its previous attempt's pane may remain.
+        owner = owned_attempt(job)
+        unlaunched = (job["phase"] == "pending" and owner["pane_id"] is None
+                      and job["workspace_id"] is None)
         retirement = self.external_workspace_retirement(job) if job["workspace_closed"] else None
         workspace_absent = retirement is not None or (
-            recorded and (job["workspace_closed"] or not self.transport.workspace_is_open(job)))
-        if not never_launched and not workspace_absent:
-            if not job["pane_id"] or not job["workspace_id"]:
+            (recorded or owner is not job)
+            and (job["workspace_closed"] or (job["workspace_id"] is not None
+                                             and not self.transport.workspace_is_open(job))))
+        if not unlaunched and not workspace_absent:
+            if not owner["pane_id"] or not job["workspace_id"]:
                 raise JobError("decision_needed", "cancellation requires an owned pane and workspace")
-            observation = self.transport.observe(job)
+            # A start the provider rejected left a pane but no worker to observe.
+            rejected = owner is not job and any(
+                item.get("action") == "rate_limit_effect" and item.get("effect") == "start"
+                and item.get("attempt_id") == owner["attempt_id"] for item in job["history"])
+            try:
+                observation = self.transport.observe(owner)
+            except JobError as error:
+                if not rejected or isinstance(error, ForeignWorker):
+                    raise
+                observation = {"identity_verified": True, "state": "exited"}
             if (observation.get("identity_verified") is not True
                     or observation.get("state") not in ("idle", "done", "exited")):
                 raise JobError("decision_needed", "cannot cancel an active or unverified worker")
-            if not any(item.get("action") == "move" and item.get("attempt_id") == job["attempt_id"]
-                       and item.get("pane_id") == job["pane_id"] for item in job["history"]):
+            if not any(item.get("action") == "move" and item.get("attempt_id") == owner["attempt_id"]
+                       and item.get("pane_id") == owner["pane_id"] for item in job["history"]):
                 raise JobError("decision_needed", "cancellation lacks workspace ownership evidence")
         lease = self.owned_admission_lease(job)
         if lease is not None and lease.get("pending_effect") is not None:
@@ -1362,10 +1391,12 @@ class Engine:
             return
         if retirement is not None:
             inactivity_evidence = retirement["evidence"]
-        elif never_launched:
+        elif unlaunched:
             inactivity_evidence = "No worker was launched."
+        elif workspace_absent:
+            inactivity_evidence = f"Retry was not launched; owned workspace {job['workspace_id']} is absent."
         else:
-            inactivity_evidence = f"Owned worker in pane {job['pane_id']} is verified inactive."
+            inactivity_evidence = f"Owned worker in pane {owner['pane_id']} is verified inactive."
         evidence = (f"Coordinator cancelled managed job {job['spec']['job_id']} attempt {job['attempt_id']}: "
                     f"{reason}. {inactivity_evidence}")
         worker = job["spec"].get("worker_result")
@@ -1375,9 +1406,9 @@ class Engine:
                 "disposition": "cancelled", "summary": "Coordinator cancelled the job without a worker receipt.",
                 "evidence": evidence})
         job.update(phase="failed", settled=True, issue_code="coordinator_cancelled",
-                   worker_disposition="cancelled",
+                   worker_disposition="cancelled", admission_wait=None,
                    worker_disposition_override={"disposition": "cancelled", "reason": reason})
-        if never_launched:
+        if unlaunched:
             job["workspace_closed"] = True
         job["telemetry"]["ended_at"] = now()
         job["history"].append({"action": "coordinator_cancelled", "observed_at": now(),

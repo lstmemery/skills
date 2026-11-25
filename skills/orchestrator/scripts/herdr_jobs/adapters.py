@@ -158,7 +158,7 @@ class NativeHerdrAdapter(EffectPort):
                         run_dir=self.engine.root if self.engine is not None else None)
                 except LaunchRefused as error:
                     # No effect was attempted; a later run retries admission.
-                    result = {"admitted": False, "lease_held": False, "reason": "policy",
+                    result = {"admitted": False, "lease_held": False, "reason": error.refusal,
                               "detail": str(error), "provider": job["provider"], "cap": cap}
             elif effect.action == "admission_release":
                 if self.admission_service is None:

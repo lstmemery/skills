@@ -179,6 +179,26 @@ class AdmissionGatesTest(unittest.TestCase):
         self.assertTrue(self.store.acquire("codex", "gpt-6.2-astra", "first", 4, "request",
                                            launch_context=launch_context(spec, "/runs/a"))["admitted"])
 
+    def test_provider_prefix_is_not_an_effort_suffix(self):
+        for model in ("anthropic-max/claude-opus-5-5", "claude-max/claude-opus-5-5", "ultra/claude-opus-5-5"):
+            with self.subTest(model=model):
+                self.assertTrue(self.store.acquire("claude", model, model, 4,
+                                                   launch_context={"effort": "xhigh"})["admitted"])
+                with self.assertRaisesRegex(JobError, "xhigh"):
+                    self.store.acquire("claude", model + ":max", "suffix", 4, launch_context={"effort": "xhigh"})
+
+    def test_healthy_reading_expires_but_a_failed_one_does_not(self):
+        self.healthy_quota(90)
+        probe = QuotaProbe()
+        probe()
+        probe.expire()
+        self.healthy_quota(5)
+        for _ in range(2):
+            with self.assertRaisesRegex(JobError, "10%"):
+                probe()
+            probe.expire()
+        self.assertEqual(self.run.call_count, 2)
+
     def test_quota_probe_reads_once_within_the_remaining_budget(self):
         probe = QuotaProbe(SimpleNamespace(remaining=lambda: 4.0))
         for lease in ("a", "b", "c"):

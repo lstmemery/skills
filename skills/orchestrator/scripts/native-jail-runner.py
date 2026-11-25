@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tomllib
 
 from herdr_jobs.admission_gates import JAIL_DEFAULT_EFFORT, JAIL_DEFAULT_MODEL, check_effort
 from herdr_jobs.records import JobError, fields, identifier, load_json, now, save, text, version
@@ -25,6 +26,15 @@ def resolve_launcher(argv0, which=shutil.which):
     return path
 
 
+def config_value(raw):
+    """Read a `-c` value as Codex does: TOML, else the text without outer quotes."""
+    try:
+        value = tomllib.loads("value = " + raw)["value"]
+    except tomllib.TOMLDecodeError:
+        value = raw.strip().strip("\"'")
+    return value if isinstance(value, str) else str(value)
+
+
 def check_effort_cap(options):
     """Cap every named effort for every named model; an unnamed one is the jail default."""
     models, efforts = [], []
@@ -42,10 +52,11 @@ def check_effort_cap(options):
         if kind == "config":
             key, _, value = value.partition("=")
             kind = {"model": "model", "model_reasoning_effort": "effort"}.get(key.strip())
-            value = value.strip().strip("\"'")
-        # An empty name leaves the jail default in place.
-        if kind == "model" and value:
-            models.append(value.casefold())
+            value = config_value(value)
+        if kind == "model":
+            # A blank or `default` name leaves the jail default in place.
+            name = value.strip().casefold()
+            models.append(JAIL_DEFAULT_MODEL if name in ("", "default") else name)
         elif kind == "effort":
             efforts.append(value)
     for effort in efforts or [JAIL_DEFAULT_EFFORT]:

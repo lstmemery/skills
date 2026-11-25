@@ -178,6 +178,8 @@ class NativeJailRunnerTests(unittest.TestCase):
                         ("-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=xhigh"),
                         ("-c", "model_reasoning_effort=none"), ("-p", "research"), ("-c", "profile=deep"),
                         ("-m", "gpt-6-luna", "-c", "model_reasoning_effort=max"),
+                        ("-c", 'model="gpt-6-luna" # cheap', "-c", "model_reasoning_effort=max"),
+                        ("-c", "model=gpt-6-luna", "-c", r'model_reasoning_effort="m\u0061x"'),
                         ("-mgpt-6.2-sol", "-c", "model_reasoning_effort=max"),
                         ("-c", "model_providers.train-openai.stream_idle_timeout_ms=600000")):
             with self.subTest(options=options):
@@ -189,6 +191,11 @@ class NativeJailRunnerTests(unittest.TestCase):
                         ("-m", "gpt-6.2-astra/x", "-c", "model_reasoning_effort=max"),
                         ("-m", "gpt-6.2-astra:max"),
                         ("-c", "model_reasoning_effort=max", "-m"),
+                        *(("-c", f"model={value}", "-c", "model_reasoning_effort=max") for value in (
+                            "", '""', "' '", '"" # default', r'"gpt-6.2-\u0061stra"', "default")),
+                        ("-c", "model=gpt-6-luna", "-c", 'model=""', "-c", "model_reasoning_effort=max"),
+                        ("-c", r'model_reasoning_effort="m\u0061x"'),
+                        ("-m", "default", "-c", "model_reasoning_effort=max"),
                         ("-m", "gpt-6-luna", "-c", 'model="gpt-6.2-astra"', "-c", "model_reasoning_effort=max"),
                         ("-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=xhigh",
                          "-c", "model_reasoning_effort=max")):

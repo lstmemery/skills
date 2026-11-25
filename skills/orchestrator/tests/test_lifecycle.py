@@ -372,6 +372,49 @@ class LifecycleTest(unittest.TestCase):
             attempt()
             self.assertEqual(started, ["split", "start"])
 
+    def test_rate_limit_retry_passes_the_gates_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            isolate_admission_state(self, Path(directory) / "admission")
+            quota = Path(directory) / "quota-fixture-bin" / "quota-axi"
+            healthy = quota.read_text()
+            clock = [1000.0]
+            admission = AdmissionStore(state_dir=Path(directory) / "admission", clock=lambda: clock[0])
+            transport = FakeNativeTransport()
+            started = []
+            effect = transport.effect
+
+            def recorded(action, current_job, prompt):
+                if action == "start":
+                    started.append(current_job["attempt_id"])
+                    if len(started) == 1:
+                        raise RateLimited({"retry_after_seconds": 60, "source": "retry-after"})
+                return effect(action, current_job, prompt)
+
+            transport.effect = recorded
+            request = {"request_id": "retry-run", "policy": {"provider_admission": {
+                "default_provider_cap": 4, "provider_caps": {}, "default_backoff_seconds": 60}},
+                "jobs": [{"job_id": "retried", "task_kind": "ordinary",
+                          "route": {"mode": "agent", "runtime": "codex"}, "model": "codex/model-1",
+                          "task": "Do it.", "output_expectation": "Done.",
+                          "cwd": directory, "kind": "codex"}]}
+
+            def attempt():
+                return run(request, store=StateStore(Path(directory) / "run/state.json"),
+                           effect_port=NativeHerdrAdapter(transport=transport,
+                                                          admission_service=AdmissionService(admission)),
+                           clock=lambda: clock[0], max_steps=30).state["jobs"][0]
+
+            attempt()
+            quota.write_text(healthy.replace("100}", "0}"))
+            clock[0] += 61
+            held = attempt()
+            self.assertEqual((len(started), held["admission_wait"]["reason"]), (1, "policy"))
+            self.assertIsNone(held["pending_effect"])
+            self.assertEqual(admission.status()["active_count"], 0)
+            quota.write_text(healthy)
+            attempt()
+            self.assertEqual(len(set(started)), 2)
+
     def test_resolved_model_rate_limit_blocks_a_following_run_through_shared_admission(self):
         class ResolvedModelTransport(FakeNativeTransport):
             def __init__(self):

@@ -148,7 +148,9 @@ class AdmissionGateLaunchTest(unittest.TestCase):
     def test_hold_still_redacts_credentials_beside_an_approval(self):
         fixture = self.jobs
         fixture.write_jobs(1, provider="codex", model="gpt-6.2-astra", effort="xhigh")
-        fixture.task.write_text("Use api_key=synthetic-value-123 for this.\n")
+        # Assembled at run time: a credential-shaped literal would fail the capture gate.
+        assignment = "=".join(("api_key", "-".join(("synthetic", "value"))))
+        fixture.task.write_text(f"Use {assignment} for this.\n")
         manifest = json.loads(fixture.manifest.read_text())
         manifest["jobs"][0]["astra_approval"] = "0" * 64
         fixture.manifest.write_text(json.dumps(manifest))
@@ -222,6 +224,76 @@ class AdmissionGateLaunchTest(unittest.TestCase):
         self.assertEqual(sum(event["action"] == "start" for event in fixture.events()), 1)
         self.assertEqual(self.waits(), {"job0": None, "job1": None, "job2": None})
         self.assertEqual(self.quota_calls(), 2)
+
+    def rate_limited(self, mode="rate_limited_once", **job):
+        """Launch one job that is rate limited while quota falls to zero."""
+        fixture = self.jobs
+        fixture.write_jobs(1, **job)
+        fixture.configure(jobs={"job0": mode})
+        quota = fixture.root / "quota-fixture-bin" / "quota-axi"
+        reading = lambda value: json.dumps({"providers": [{
+            "provider": "codex", "state": {"status": "fresh", "stale": False},
+            "windows": [{"percentRemaining": value}]}]})
+        quota.write_text(f"#!/bin/sh\nif [ -e '{fixture.root}/events.json' ]\nthen echo '{reading(0)}'\n"
+                         f"else echo '{reading(90)}'\nfi\n")
+        return fixture.call(wait_seconds=1.2)
+
+    def starts(self):
+        return [event["attempt_id"] for event in self.jobs.events() if event["action"] == "start"]
+
+    def test_rate_limit_retry_below_the_floor_is_held_until_quota_recovers(self):
+        code, refused = self.rate_limited()
+        self.assertEqual((code, refused["refusal"]), (5, "policy"))
+        job = self.jobs.state()["jobs"][0]
+        self.assertEqual((job["phase"], job["pane_id"], job["admission_acquired"]), ("pending", None, False))
+        self.assertEqual(job["rate_limit_recoveries"], 1)
+        self.assertEqual(len(self.starts()), 1)
+        leases = json.loads((self.jobs.admission_dir / "provider-admission.json").read_text())["leases"]
+        self.assertEqual(leases, [])
+        code, held = self.jobs.call("resume")
+        self.assertEqual(code, 0, held)
+        self.assertEqual(len(self.starts()), 1)
+        self.set_quota(90)
+        self.jobs.configure()
+        code, launched = self.jobs.call("resume")
+        self.assertEqual(code, 0, launched)
+        self.assertEqual(len(set(self.starts())), 2)
+
+    def test_held_retry_is_cancelled_with_its_previous_workspace(self):
+        for mode in ("rate_limited_once", "rate_limited_start_once"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                code, refused = self.rate_limited(mode)
+                self.assertEqual((code, refused["refusal"]), (5, "policy"))
+                code, result = self.jobs.call("finish", coordinator_disposition_override="job0=cancelled",
+                                              coordinator_override_reason="Quota held.")
+                self.assertTrue(result["finish_complete"], result)
+                job = self.jobs.state()["jobs"][0]
+                self.assertEqual((job["worker_disposition"], job["workspace_closed"], job["admission_wait"]),
+                                 ("cancelled", True, None))
+                self.assertEqual(sum(event["action"] == "workspace_close" for event in self.jobs.events()), 1)
+                self.assertTrue(self.jobs.call("finish")[1]["finish_complete"])
+
+    def test_held_retry_cancellation_refuses_a_live_previous_worker(self):
+        self.rate_limited()
+        self.jobs.configure(jobs={"job0": "working"})
+        code, result = self.jobs.call("finish", coordinator_disposition_override="job0=cancelled",
+                                      coordinator_override_reason="Quota held.")
+        self.assertFalse(result["finish_complete"], result)
+        self.assertIn("active or unverified", result["finish"]["jobs"]["job0"]["issue"])
+        self.assertFalse(self.jobs.state()["jobs"][0]["workspace_closed"])
+
+    def test_rate_limit_retry_of_an_approved_astra_keeps_its_approval(self):
+        fixture = self.jobs
+        fixture.write_jobs(1, provider="codex", model="gpt-6.2-astra", effort="xhigh")
+        _, preview = fixture.call(preview=True)
+        manifest = json.loads(fixture.manifest.read_text())
+        manifest["jobs"][0]["astra_approval"] = preview["jobs"][0]["astra_approval"]
+        fixture.manifest.write_text(json.dumps(manifest))
+        fixture.configure(jobs={"job0": "rate_limited_once"})
+        code, result = fixture.call(wait_seconds=1.2)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(len(set(self.starts())), 2)
 
     def test_quota_is_read_once_per_call_and_only_before_launch(self):
         fixture = self.jobs

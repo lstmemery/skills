@@ -42,6 +42,10 @@ class EffectUnknown(Exception):
         self.start_diagnostic = start_diagnostic
 
 
+class ForeignWorker(JobError):
+    """The owned pane shows a worker that is not this job's."""
+
+
 class RateLimited(Exception):
     def __init__(self, signal):
         super().__init__("provider returned a rate-limit response")
@@ -817,10 +821,10 @@ class NativeTransport:
         # there and identity rests on the helper-owned pane plus kind.
         name = at(result, paths["agent_name"]) if paths["agent_name"] is not None else None
         if pane != job["pane_id"] or kind != job["spec"]["kind"]:
-            raise JobError("unavailable_capability", "observed worker identity differs from the owned job")
+            raise ForeignWorker("unavailable_capability", "observed worker identity differs from the owned job")
         if (paths["agent_name"] is not None and job["spec"]["route"]["mode"] == "agent"
                 and name != job["agent_name"]):
-            raise JobError("unavailable_capability", "observed agent name differs from the owned job")
+            raise ForeignWorker("unavailable_capability", "observed agent name differs from the owned job")
         state = at(result, paths["agent_state"])
         if state not in ("idle", "done", "working", "blocked", "unknown"):
             raise JobError("unavailable_capability", "unrecognized worker lifecycle state")

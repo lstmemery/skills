@@ -56,6 +56,28 @@ except (OSError,KeyError,TypeError,ValueError,AssertionError):
 PY_SAFE
 }
 
+# Providers with a job held by launch policy. Feeding them more backlog would only
+# pin further jobs that the same reading, exception or file refuses.
+held_providers() {
+  python3 - "$1" <<'PY_HELD'
+import json,sys
+try:
+  d=json.load(open(sys.argv[1]))
+  print(*{j["provider"] for j in d.get("checkpoint",d)["jobs"]
+          if (j.get("admission_wait") or {}).get("reason") == "policy"})
+except (OSError,KeyError,TypeError,ValueError,AttributeError): pass
+PY_HELD
+}
+route_provider() {
+  python3 - "$1" <<'PY_ROUTE'
+import json,sys
+try:
+  r=json.load(open(sys.argv[1])); p=str(r.get("provider") or r.get("runtime") or "codex").strip().casefold()
+except (OSError,ValueError,AttributeError): p="codex"
+print({"openai-codex":"codex","claude-code":"claude","opencode go":"opencode-go"}.get(p,p))
+PY_ROUTE
+}
+
 [ -f "$SUP/active-runs.txt" ] || exit 0
 while IFS= read -r R || [ -n "$R" ]; do
   [ -d "$R/run" ] || continue
@@ -188,6 +210,7 @@ PY_CONTINUE
     fi
   done <<< "$rows"
   if [ "$launches_ok" -eq 1 ] && [ -f ORDER ] && ! compgen -G "quota-*.until*" >/dev/null && ! compgen -G "capacity-*.until*" >/dev/null && [ "${qleft:--1}" -gt 10 ]; then
+    held=" $(held_providers last-status.json) "
     for j in $(cat ORDER); do
       [ "$active" -ge "$CAP" ] && break
       echo "$rows" | awk '{print $1}' | grep -qx "$j" && continue
@@ -195,6 +218,7 @@ PY_CONTINUE
       # A route the launch policy can never admit here is skipped until it changes.
       key=$(cat "backlog/task-$j.md" "backlog/route-$j.json" 2>/dev/null | sha256sum)
       [ "$(cat "refused-$j" 2>/dev/null)" = "$key" ] && continue
+      case "$held" in *" $(route_provider "backlog/route-$j.json") "*) continue ;; esac
       cp "backlog/task-$j.md" "task-$j.md"; mkdir -p "out-$j"
       req=$(python3 -c 'import json;print(json.load(open("run/state.json"))["request_id"])' 2>/dev/null || echo "$name")
       python3 - "$j" "$req" <<'PY'
@@ -212,7 +236,9 @@ PY
           assignment)
             echo "$key" > "refused-$j"; log "add-refused $j (see add-$j.out); skipped until its route or task changes"
             wake "$j refused by launch policy; change its route, or remove it from ORDER and launch it yourself"; continue ;;
-          policy) log "add-held $j (see add-$j.out); pending in the run"; continue ;;
+          policy)
+            log "add-held $j (see add-$j.out); pending in the run"
+            held="$held$(held_providers "add-$j.out") "; continue ;;
         esac
         log "add-failed $j (see add-$j.out)"; wake "adding $j failed"; break
       fi
