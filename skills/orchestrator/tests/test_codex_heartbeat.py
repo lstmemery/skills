@@ -213,16 +213,12 @@ class HeartbeatReplayTest(unittest.TestCase):
         self.assertEqual(sent[0][2], 'ws:1')
         self.assertTrue((self.run / 'capacity-a.until.sent').exists())
 
-    def test_capacity_nudge_waits_below_the_quota_floor(self):
+    def test_capacity_nudge_reaches_a_running_worker_below_the_floor(self):
         (self.root / 'pane.txt').write_text(
             'Selected model is at capacity. Please try a different model.')
-        window = self.config['quota']['providers'][0]['windows'][0]
+        self.config['quota']['providers'][0]['windows'][0]['percentRemaining'] = 5
         self.replay()
-        window['percentRemaining'] = 10
         self.replay(RESET + 300)
-        self.assertFalse(any(a[1].startswith('send-') for a in self.calls('pane')))
-        window['percentRemaining'] = 50
-        self.replay(RESET + 600)
         self.assertEqual([a[1] for a in self.calls('pane') if a[1].startswith('send-')],
                          ['send-text', 'send-keys'])
 
@@ -302,6 +298,32 @@ class HeartbeatReplayTest(unittest.TestCase):
         for job in ('b', 'c'):
             (self.run / f'backlog/task-{job}.md').write_text(f'Replay task {job}\n')
         (self.run / 'out-a/DONE').touch()
+
+    def test_unapprovable_route_is_skipped_once_and_never_blocks_the_backlog(self):
+        self.backlog()
+        (self.run / 'run/state.json').write_text('{"request_id":"replay","request":{"concurrency":4}}')
+        stub = self.bin / 'herdr-jobs.py'
+        stub.write_text(STUB.replace("    op = a[0]\n", (
+            "    op = a[0]\n"
+            "    if op == 'add' and '\"job_id\": \"b\"' in open('add-b.json').read() and a[a.index('--manifest') + 1] == 'add-b.json':\n"
+            "        print(json.dumps({'error': 'decision_needed', 'refusal': c['refusal']})); sys.exit(5)\n")))
+        self.config['refusal'] = 'assignment'
+        manifests = lambda: [call[call.index('--manifest') + 1] for call in self.calls('add')]
+        self.replay()
+        self.assertEqual(manifests(), ['add-b.json', 'add-c.json'])
+        self.config['rows'].append(['c', 'ws:2'])
+        self.replay()
+        self.replay()
+        self.assertEqual(manifests(), ['add-b.json', 'add-c.json'])
+        self.assertEqual((self.run / 'heartbeat.log').read_text().count('add-refused b'), 1)
+        self.assertNotIn('approv', (self.run / 'add-b.json').read_text())
+        # A changed route is offered again; a policy hold is pinned, not refused for good.
+        self.config['refusal'] = 'policy'
+        (self.run / 'backlog/route-b.json').write_text('{"runtime":"codex","model":"gpt-6-luna",'
+                                                       '"provider":"codex","effort":"low","instruction":"x"}')
+        self.replay()
+        self.assertEqual(manifests(), ['add-b.json', 'add-c.json', 'add-b.json'])
+        self.assertIn('add-held b', (self.run / 'heartbeat.log').read_text())
 
     def test_backlog_preserves_stored_concurrency_and_capacity(self):
         self.backlog()

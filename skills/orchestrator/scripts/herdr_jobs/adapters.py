@@ -153,11 +153,13 @@ class NativeHerdrAdapter(EffectPort):
                     raise EffectUnknown("admission effects require an AdmissionService", effect)
                 cap = self.admission_service.provider_cap(payload.get("policy", {}), job["provider"])
                 try:
-                    result = self.admission_service.acquire(job, cap, payload.get("request_id", ""))
+                    result = self.admission_service.acquire(
+                        job, cap, payload.get("request_id", ""),
+                        run_dir=self.engine.root if self.engine is not None else None)
                 except LaunchRefused as error:
                     # No effect was attempted; a later run retries admission.
-                    result = {"admitted": False, "lease_held": False, "reason": str(error),
-                              "provider": job["provider"], "cap": cap}
+                    result = {"admitted": False, "lease_held": False, "reason": "policy",
+                              "detail": str(error), "provider": job["provider"], "cap": cap}
             elif effect.action == "admission_release":
                 if self.admission_service is None:
                     raise EffectUnknown("admission effects require an AdmissionService", effect)
@@ -167,12 +169,9 @@ class NativeHerdrAdapter(EffectPort):
                   and job.get("admission_acquired") is True):
                 policy = self.engine.state["request"].get("policy", {})
                 cap = self.admission_service.provider_cap(policy, job["provider"])
-                try:
-                    admission = self.admission_service.acquire(
-                        job, cap, self.engine.state["request"].get("request_id", ""))
-                except LaunchRefused as error:
-                    admission = {"admitted": False, "lease_held": True, "reason": str(error),
-                                 "provider": job["provider"], "cap": cap}
+                admission = self.admission_service.acquire(
+                    job, cap, self.engine.state["request"].get("request_id", ""),
+                    run_dir=self.engine.root)
                 if not admission["admitted"]:
                     if admission.get("lease_held") is True:
                         self.admission_service.release(job)

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
 from herdr_jobs.admission import AdmissionStore
-from herdr_jobs.admission_gates import JAIL_DEFAULT_MODEL, approval_token, preview_token
+from herdr_jobs.admission_gates import JAIL_DEFAULT_MODEL, QuotaProbe, approval_token, launch_context, preview_token
 from herdr_jobs.model_ladder import load_ladder
 from herdr_jobs.records import JobError
 
@@ -98,7 +99,8 @@ class AdmissionGatesTest(unittest.TestCase):
     ASTRA_NAMES = ("gpt-6-astra", "gpt-6.2-astra", "GPT-6.2-Astra", "GPT-6.2 Astra",
                    "openai-codex/gpt-6.2-astra", "github-copilot/gpt-6.2-astra",
                    "openrouter/openai/gpt-6.2-astra", "gpt-6.2-astra-2026-11-20", "gpt-7-astra",
-                   "Astra", "astra-latest", "Astra 6.2")
+                   "Astra", "astra-latest", "Astra 6.2", "GPT_6.2_ASTRA", "gpt-6.2-astra/",
+                   "gpt-6.2-astra/high", "openai-codex/gpt-6.2-astra/latest", "google/project-astra")
 
     def test_every_host_astra_name_requires_approval(self):
         self.healthy_quota()
@@ -127,7 +129,7 @@ class AdmissionGatesTest(unittest.TestCase):
         self.healthy_quota()
         spec = {"route": {"mode": "agent", "runtime": "codex"}, "model": "GPT-6.2 Astra",
                 "override": {"effort": "xhigh"}}
-        spec["approval_token"] = preview_token("codex", "GPT-6.2 Astra", "request", spec)
+        spec["astra_approval"] = preview_token("codex", "GPT-6.2 Astra", "request", spec)
         with self.assertRaisesRegex(JobError, "approval token"):
             self.store.acquire("codex", "gpt-6-astra", "wrong", 4, "request", launch_context=spec)
         self.assertTrue(self.store.acquire("codex", "gpt-6.2-astra", "right", 4, "request",
@@ -135,24 +137,71 @@ class AdmissionGatesTest(unittest.TestCase):
 
     def test_unversioned_astra_alias_cannot_be_approved(self):
         self.healthy_quota()
-        for name in ("Astra", "astra-latest"):
+        for name in ("Astra", "astra-latest", "gpt-6.2-astra-latest", "gpt-6-astra-preview",
+                     "gpt-6.2-astra:max", "gpt-6.2-astra high", "gpt-6.2-astra-2026", "gpt-6.2-astra/"):
             spec = {"effort": "xhigh"}
             self.assertIsNone(preview_token("codex", name, "request", spec))
-            spec["approval_token"] = approval_token("codex", name, "request", spec)
+            spec["astra_approval"] = approval_token("codex", name, "request", spec)
             with self.subTest(name=name), self.assertRaisesRegex(JobError, "exact version"):
                 self.store.acquire("codex", name, "alias", 4, "request", launch_context=spec)
+
+    def test_unrelated_names_are_not_the_family(self):
+        self.healthy_quota()
+        for provider, model, effort in (("openrouter", "octopus-v4", "max"), ("openrouter", "mastra-coder", "high"),
+                                        ("opencode-go", "castrato-7b", "max"), ("codex", "gpt-6.2-astrazeneca", "max")):
+            with self.subTest(model=model):
+                self.assertIsNone(preview_token(provider, model, "request", {"effort": effort}))
+                self.assertTrue(self.store.acquire(provider, model, model, 4,
+                                                   launch_context={"effort": effort})["admitted"])
+
+    def test_approved_host_astra_still_obeys_the_floor(self):
+        spec = {"route": {"mode": "agent", "runtime": "codex"}, "override": {"effort": "xhigh"}}
+        spec["astra_approval"] = preview_token("codex", "gpt-6.2-astra", "request", spec)
+        with self.assertRaisesRegex(JobError, "10%"):
+            self.store.acquire("codex", "gpt-6.2-astra", "approved", 4, "request", launch_context=spec)
+        self.healthy_quota()
+        self.assertTrue(self.store.acquire("codex", "gpt-6.2-astra", "approved", 4, "request",
+                                           launch_context=spec)["admitted"])
+
+    def test_jail_exemption_needs_an_exact_version(self):
+        jailed = {"route": {"mode": "jail", "runtime": "codex"}, "effort": "xhigh"}
+        for model in ("gpt-6.2-astra-latest", "gpt-6.2-astra:x", "gpt-6.2-astra-2026"):
+            with self.subTest(model=model), self.assertRaisesRegex(JobError, "10%"):
+                self.store.acquire("codex", model, "moving", 4, launch_context=jailed)
+
+    def test_approval_is_bound_to_one_run_directory(self):
+        self.healthy_quota()
+        spec = {"route": {"mode": "agent", "runtime": "codex"}, "override": {"effort": "xhigh"}}
+        spec["astra_approval"] = preview_token("codex", "gpt-6.2-astra", "request", launch_context(spec, "/runs/a"))
+        with self.assertRaisesRegex(JobError, "approval token"):
+            self.store.acquire("codex", "gpt-6.2-astra", "replay", 4, "request",
+                               launch_context=launch_context(spec, "/runs/b"))
+        self.assertTrue(self.store.acquire("codex", "gpt-6.2-astra", "first", 4, "request",
+                                           launch_context=launch_context(spec, "/runs/a"))["admitted"])
+
+    def test_quota_probe_reads_once_within_the_remaining_budget(self):
+        probe = QuotaProbe(SimpleNamespace(remaining=lambda: 4.0))
+        for lease in ("a", "b", "c"):
+            with self.assertRaisesRegex(JobError, "10%"):
+                self.store.acquire("codex", "gpt-6-luna", lease, 4, quota_probe=probe)
+        self.assertEqual(self.run.call_count, 1)
+        self.assertEqual(self.run.call_args.kwargs["timeout"], 2.0)
+        with self.assertRaises(JobError):
+            QuotaProbe(SimpleNamespace(remaining=lambda: 60.0))()
+        self.assertEqual(self.run.call_args.kwargs["timeout"], 10)
 
     def test_frontier_effort_above_xhigh_or_implicit_refuses_everywhere(self):
         for model, provider in (("gpt-6-astra", "codex"), ("gpt-6.2-astra", "codex"),
                                 ("us.anthropic.claude-opus-5-5-v1:0", "amazon-bedrock"),
-                                ("Claude Opus 5.5", "github-copilot"),
+                                ("Claude Opus 5.5", "github-copilot"), ("opusplan", "claude"),
+                                ("claude-opus-5-5/max", "claude"), ("qwen3.8-27b-claude-opus-distill", "llama-local"),
                                 ("claude-opus-5-5", "claude"),
                                 ("anthropic/claude-opus-5-5", "claude"), ("opus", "claude")):
             for mode in ("agent", "jail"):
                 for effort in ("max", "auto", None):
                     with self.subTest(model=model, mode=mode, effort=effort):
                         spec = {"route": {"mode": mode}, "effort": effort}
-                        spec["approval_token"] = approval_token(provider, model, "request", spec)
+                        spec["astra_approval"] = approval_token(provider, model, "request", spec)
                         with self.assertRaisesRegex(JobError, "xhigh"):
                             self.store.acquire(provider, model, "new-job", 4, "request",
                                                launch_context=spec)
@@ -195,7 +244,7 @@ class AdmissionGatesTest(unittest.TestCase):
         self.healthy_quota()
         spec = {"route": {"mode": "agent", "runtime": "codex"}, "model": "gpt-6-astra",
                 "override": {"effort": "xhigh"}, "task": "Read paper A"}
-        spec["approval_token"] = approval_token("codex", "gpt-6-astra", "request", spec)
+        spec["astra_approval"] = approval_token("codex", "gpt-6-astra", "request", spec)
         admitted = self.store.acquire("codex", "gpt-6-astra", "approved", 4, "request",
                                       launch_context=spec)
         self.assertTrue(admitted["admitted"])
@@ -209,7 +258,7 @@ class AdmissionGatesTest(unittest.TestCase):
         for token in ("", "wrong", "é" * 64, None, 123):
             with self.subTest(token=token), self.assertRaisesRegex(JobError, "approval token"):
                 self.store.acquire("codex", "gpt-6-astra", "unapproved", 4, "request",
-                                   launch_context={**spec, "approval_token": token})
+                                   launch_context={**spec, "astra_approval": token})
 
     def write_override(self, **changes):
         record = {"schema_version": 1, "issued_at": "2026-11-15T00:00:00Z",
@@ -263,13 +312,14 @@ class AdmissionGatesTest(unittest.TestCase):
             self.store.acquire("claude", "claude-opus-5-5", "opus", 4,
                                launch_context={"effort": "max"})
 
-    def test_acquired_launch_is_rechecked_before_another_effect(self):
+    def test_gates_apply_until_the_job_has_launched(self):
         self.healthy_quota()
         self.store.acquire("codex", "gpt-6-luna", "held", 4)
         self.healthy_quota(10)
         with self.assertRaisesRegex(JobError, "10%"):
             self.store.acquire("codex", "gpt-6-luna", "held", 4)
         self.assertEqual(self.store.status()["active_count"], 1)
+        self.assertTrue(self.store.acquire("codex", "gpt-6-luna", "held", 4, launched=True)["admitted"])
         # Restoration of accounting for an already running worker remains available.
         self.assertTrue(self.store.acquire("codex", "gpt-6-luna", "held", 4,
                                           bypass_admission=True)["admitted"])

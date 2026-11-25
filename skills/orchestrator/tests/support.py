@@ -10,12 +10,12 @@ def install_quota_fixture(bin_dir):
     quota_bin = Path(bin_dir)
     quota_bin.mkdir(parents=True, exist_ok=True)
     executable = quota_bin / "quota-axi"
+    # A shell script: the launch probe's share of a short call budget is small.
     executable.write_text(
-        "#!/usr/bin/env python3\n"
-        "import json, sys\n"
-        "assert sys.argv[1:] == ['--provider', 'codex', '--json', '--no-credential-refresh']\n"
-        "print(json.dumps({'providers': [{'provider': 'codex', 'state': {'status': 'fresh', 'stale': False}, "
-        "'windows': [{'percentRemaining': 100}]}]}))\n")
+        "#!/bin/sh\n"
+        "[ \"$*\" = '--provider codex --json --no-credential-refresh' ] || exit 2\n"
+        "echo '{\"providers\": [{\"provider\": \"codex\", \"state\": {\"status\": \"fresh\", "
+        "\"stale\": false}, \"windows\": [{\"percentRemaining\": 100}]}]}'\n")
     executable.chmod(0o700)
 
 

@@ -79,7 +79,7 @@ class FakeAdmissionStore:
         self.admitted = True
         self.lease_id = None
 
-    def acquire(self, provider, model, lease_id, cap, request_id, bypass_admission=False, launch_context=None):
+    def acquire(self, provider, model, lease_id, cap, request_id, bypass_admission=False, **policy):
         self.calls.append(("acquire", lease_id, provider, model, cap, request_id))
         self.held = self.admitted
         self.lease_id = lease_id
@@ -329,7 +329,7 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(transport.started, ["job-1"])
         self.assertEqual(second.state["jobs"][0]["admission_wait"]["reason"], "backoff")
 
-    def test_gate_refusal_leaves_no_pending_effect_and_is_retried(self):
+    def test_gate_refusal_leaves_no_pending_effect_and_applies_once(self):
         with tempfile.TemporaryDirectory() as directory:
             isolate_admission_state(self, Path(directory) / "admission")
             quota = Path(directory) / "quota-fixture-bin" / "quota-axi"
@@ -343,7 +343,7 @@ class LifecycleTest(unittest.TestCase):
                 if action in ("split", "start"):
                     started.append(action)
                 if action == "split":
-                    # Quota falls after the first admission: start must recheck.
+                    # Quota falls after the first launch effect: this job finishes launching.
                     quota.write_text(healthy.replace("100}", "10}"))
                 return effect(action, current_job, prompt)
 
@@ -365,12 +365,8 @@ class LifecycleTest(unittest.TestCase):
             held = attempt()
             self.assertEqual(started, [])
             self.assertIsNone(held["pending_effect"])
-            self.assertIn("10%", held["admission_wait"]["reason"])
-            quota.write_text(healthy)
-            held = attempt()
-            self.assertEqual(started, ["split"])
-            self.assertIsNone(held["pending_effect"])
-            self.assertIn("10%", held["admission_wait"]["reason"])
+            self.assertEqual(held["admission_wait"]["reason"], "policy")
+            self.assertIn("10%", held["admission_wait"]["detail"])
             self.assertEqual(admission.status()["active_count"], 0)
             quota.write_text(healthy)
             attempt()

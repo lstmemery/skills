@@ -156,24 +156,29 @@ class NativeJailRunnerTests(unittest.TestCase):
 
     def run_options(self, *options):
         launched = []
+        # No quota command and no valid override file: neither may matter here.
         with TemporaryDirectory() as temp, patch.dict(os.environ, {"ORCHESTRATOR_ADMISSION_DIR": temp,
                                                                     "PATH": "/nonexistent"}):
             root = Path(temp)
+            (root / "admission-overrides.json").write_text("{}")
             request = self._request(root, argv=["jail-agent", "--harness", "codex", "exec",
                                                 "--skip-git-repo-check", *options, "t"])
             try:
                 runner.execute(request, which=FAKE_WHICH, run_process=lambda argv, **kw: (
                     launched.append(argv) or SimpleNamespace(returncode=0)))
-            except runner.LaunchRefused as error:
+            except runner.JobError as error:
                 self.assertEqual(runner.load_json(root / "exit.json")["exit_code"], 127)
                 self.assertEqual(launched, [])
                 return str(error)
         self.assertEqual(len(launched), 1)
         return None
 
-    def test_jailed_astra_launches_without_quota_or_approval(self):
+    def test_jail_launch_ignores_quota_overrides_and_profiles(self):
         for options in ((), ("-m", "gpt-6.2-astra"), ("--model=gpt-6-astra",),
                         ("-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=xhigh"),
+                        ("-c", "model_reasoning_effort=none"), ("-p", "research"), ("-c", "profile=deep"),
+                        ("-m", "gpt-6-luna", "-c", "model_reasoning_effort=max"),
+                        ("-mgpt-6.2-sol", "-c", "model_reasoning_effort=max"),
                         ("-c", "model_providers.train-openai.stream_idle_timeout_ms=600000")):
             with self.subTest(options=options):
                 self.assertIsNone(self.run_options(*options))
@@ -181,16 +186,13 @@ class NativeJailRunnerTests(unittest.TestCase):
     def test_jailed_astra_above_xhigh_is_refused(self):
         for options in (("-c", "model_reasoning_effort=max"), ("--config", 'model_reasoning_effort="max"'),
                         ("--config=model_reasoning_effort=max",), ("-cmodel_reasoning_effort=ultra",),
+                        ("-m", "gpt-6.2-astra/x", "-c", "model_reasoning_effort=max"),
+                        ("-m", "gpt-6.2-astra:max"),
+                        ("-m", "gpt-6-luna", "-c", 'model="gpt-6.2-astra"', "-c", "model_reasoning_effort=max"),
                         ("-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=xhigh",
                          "-c", "model_reasoning_effort=max")):
             with self.subTest(options=options):
                 self.assertIn("xhigh", self.run_options(*options))
-
-    def test_other_jailed_codex_models_keep_the_quota_floor(self):
-        for options in (("-m", "gpt-6-luna"), ("-mgpt-6-luna",), ("-c", 'model="gpt-6-luna"')):
-            with self.subTest(options=options):
-                self.assertIn("quota reading", self.run_options(*options))
-        self.assertIn("profile", self.run_options("-p", "research"))
 
     def test_rejects_non_jail_command_before_launch(self):
         with TemporaryDirectory() as temp:

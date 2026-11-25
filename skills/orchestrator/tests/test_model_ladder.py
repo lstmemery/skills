@@ -194,7 +194,7 @@ class LadderTest(unittest.TestCase):
 
     def test_existing_admission_backoff_is_recorded_once_in_quota_telemetry(self):
         class ExistingBackoff:
-            def acquire(self, provider, model, lease_id, cap, request_id, bypass_admission=False, launch_context=None):
+            def acquire(self, provider, model, lease_id, cap, request_id, bypass_admission=False, **policy):
                 return {"admitted": False, "lease_held": False, "reason": "backoff",
                         "provider": provider, "provider_active": 0, "cap": cap,
                         "retry_at": 1900000000.0}

@@ -8,7 +8,7 @@ import uuid
 
 from .codex_model import codex_model_pin, ready_for_prompt, verified_model
 from .continuation import record_continuation_working
-from .admission_gates import LaunchRefused
+from .admission_gates import LaunchRefused, QuotaProbe, launch_context
 from .admission import AdmissionStore, backoff_delay, dispatch_lease_id, normalize_model, normalize_provider
 from .edit_scope import declared_brief_contract
 from .records import (MAX_RECEIPT_ARTIFACTS, JobError, atomic_bytes, bounded_file, digest, encoded, fields,
@@ -33,6 +33,16 @@ from .ticket_comments import TicketComments
 
 PHASES = {"pending", "split", "moved", "retry_ready", "ready", "submitted", "failed"}
 WORKER_DISPOSITIONS = {"completed", "blocked", "failed", "cancelled"}
+LAUNCH_ACTIONS = {"split", "move", "retry_setup", "start", "prompt", "jail", "submitted", "rate_limit_retry"}
+
+
+def never_launched(job):
+    """True until a job's first launch effect; only such a job is a new launch."""
+    return (job.get("phase", "pending") == "pending" and not job.get("pane_id") and not job.get("workspace_id")
+            and (job.get("pending_effect") or {}).get("action") not in LAUNCH_ACTIONS
+            and not any(item.get("action") in LAUNCH_ACTIONS for item in job.get("history", ())))
+
+
 class Engine:
     def __init__(self, root, transport, deadline, admission_store=None, *, ticket_tracker=None):
         self.root = Path(root).absolute()
@@ -50,6 +60,10 @@ class Engine:
         self.telemetry_grade_tampering = set()
         self.defer_quota_recovery = False
         self.ticket_comments = TicketComments(self.root, deadline, ticket_tracker)
+        # Jobs refused in this call, and the ones whose refusal the caller asked about.
+        self.held = {}
+        self.report_refusals = ()
+        self.quota_probe = None
 
     def admission_config(self):
         return self.state["request"]["policy"].get("provider_admission", {
@@ -86,10 +100,16 @@ class Engine:
         return dispatch_lease_id(request_id, job_id, attempt_id, self.root)
 
     def acquire_admission(self, job, bypass_admission=False):
-        result = self.admission.acquire(job["provider"], job["admission_model"],
-                                        job["admission_lease_id"], self.provider_cap(job["provider"]),
-                                        self.state["request"]["request_id"],
-                                        bypass_admission=bypass_admission, launch_context=job.get("spec", {}))
+        try:
+            result = self.admission.acquire(job["provider"], job["admission_model"],
+                                            job["admission_lease_id"], self.provider_cap(job["provider"]),
+                                            self.state["request"]["request_id"],
+                                            bypass_admission=bypass_admission,
+                                            launch_context=launch_context(job.get("spec", {}), self.root),
+                                            launched=not never_launched(job), quota_probe=self.quota_probe)
+        except LaunchRefused as error:
+            self.hold_launch(job, error)
+            return False
         job["admission_acquired"] = result["lease_held"]
         if not result["admitted"]:
             job["admission_wait"] = {"reason": result["reason"], "provider": result["provider"],
@@ -114,6 +134,29 @@ class Engine:
         if not result["admitted"] and result["reason"] == "backoff" and result["lease_held"]:
             self.release_admission(job)
         return result["admitted"]
+
+    def hold_launch(self, job, error):
+        """Keep a refused new job pending without a lease, like a capacity wait."""
+        if self.owned_admission_lease(job) is not None:
+            self.admission.release(job["admission_lease_id"])
+        job["admission_acquired"] = False
+        job["admission_wait"] = {"reason": "policy", "detail": str(error), "provider": job["provider"],
+                                 "provider_active": self.admission.status(job["provider"])["active_count"],
+                                 "cap": self.provider_cap(job["provider"]), "retry_at": None}
+        self.held[job["spec"]["job_id"]] = error
+
+    def refresh_hold(self, job):
+        """Drop a policy hold that no longer applies to a job waiting for concurrency."""
+        if (job["admission_wait"] or {}).get("reason") != "policy":
+            return
+        try:
+            self.admission.check_launch(job["provider"], job["admission_model"],
+                                        self.state["request"]["request_id"],
+                                        launch_context(job["spec"], self.root), self.quota_probe)
+        except LaunchRefused as error:
+            self.hold_launch(job, error)
+        else:
+            job["admission_wait"] = None
 
     def owned_admission_lease(self, job):
         lease = next((item for item in self.admission.status()["leases"]
@@ -616,9 +659,11 @@ class Engine:
                 text(override["reason"], "stored worker disposition override reason", 10000)
             if job["admission_wait"] is not None:
                 wait = fields(job["admission_wait"], ["reason", "provider", "provider_active", "cap", "retry_at"],
-                              label="admission wait")
-                if wait["reason"] not in ("capacity", "backoff"):
+                              ["detail"], label="admission wait")
+                if wait["reason"] not in ("capacity", "backoff", "policy"):
                     raise JobError("conflict", "stored admission wait reason is invalid")
+                if "detail" in wait:
+                    text(wait["detail"], "admission wait detail", 2000)
                 normalize_provider(wait["provider"])
                 integer(wait["provider_active"], "admission wait active count", 0, 1000000)
                 integer(wait["cap"], "admission wait cap", 1, 64)
@@ -1862,6 +1907,8 @@ class Engine:
         return route_mode == "jail" and observation.get("identity_verified") is True
 
     def drive(self, status_only=False, wait_for_active=True):
+        self.held = {}
+        self.quota_probe = QuotaProbe(self.deadline)
         try:
             self.reconcile_coordinator_checkpoint()
             self.coordinator_takeover_reconciled = True
@@ -1875,25 +1922,18 @@ class Engine:
             while True:
                 self.deadline.check()
                 observed_in_launch = set()
-                refused = None
                 if not status_only:
                     for job in self.state["jobs"]:
                         if (job["settled"] or job["workspace_closed"]
-                                or job["pending_effect"] or job["phase"] == "submitted"):
+                                or job["pending_effect"] or job["phase"] == "submitted"
+                                or job["spec"]["job_id"] in self.held):
                             continue
                         active_count = sum(self.active(item) for item in self.state["jobs"])
                         if job["phase"] == "pending" and active_count >= self.state["request"]["concurrency"]:
+                            self.refresh_hold(job)
                             continue
-                        refusal = None
-                        try:
-                            self.launch(job)
-                        except LaunchRefused as error:
-                            # Independent jobs still get this pass; report after it.
-                            refusal = error
-                            refused = refused or error
+                        self.launch(job)
                         self.observe(job)
-                        if refusal is not None:
-                            job["issue"] = str(refusal)
                         self.checkpoint()
                         observed_in_launch.add(job["spec"]["job_id"])
                 for job in self.state["jobs"]:
@@ -1903,15 +1943,22 @@ class Engine:
                     self.observe(job)
                     self.restore_active_admission(job)
                     self.checkpoint()
-                if refused is not None:
-                    raise refused
-                if all(job["settled"] for job in self.state["jobs"]):
+                if self.reported_refusal() is not None:
+                    break
+                if all(job["settled"] or job["spec"]["job_id"] in self.held for job in self.state["jobs"]):
                     return
                 if not wait_for_active:
                     return
                 time.sleep(min(0.1, self.deadline.remaining()))
         except BudgetExpired:
             self.checkpoint()
+        refusal = self.reported_refusal()
+        if refusal is not None:
+            raise refusal
+
+    def reported_refusal(self):
+        """The refusal of a job this call was asked to launch, never of another job."""
+        return next((self.held[job_id] for job_id in self.report_refusals if job_id in self.held), None)
 
     def result(self):
         jobs = []

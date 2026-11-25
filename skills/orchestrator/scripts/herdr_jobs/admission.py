@@ -465,15 +465,16 @@ class AdmissionStore:
         state["backoffs"] = retained
         return changed
 
-    def check_launch(self, provider, model, run_id, launch_context=None):
+    def check_launch(self, provider, model, run_id, launch_context=None, quota_probe=None):
         """Apply launch policy without reserving or changing a lease."""
         check_launch(normalize_provider(provider), text(model, "model", 200), run_id,
                      launch_context or {},
                      os.environ.get("ORCHESTRATOR_ADMISSION_OVERRIDE_FILE")
-                     or self.state_dir / "admission-overrides.json", self.clock())
+                     or self.state_dir / "admission-overrides.json", self.clock(), quota_probe)
 
     def acquire(self, provider, model, lease_id, cap, run_id=None, bypass_admission=False,
-                pending_effect=None, launch_context=None):
+                pending_effect=None, launch_context=None, launched=False, quota_probe=None):
+        """Reserve or reacquire a slot; launch policy applies until the job has launched."""
         provider_key = normalize_provider(provider)
         model_key = normalize_model(model)
         lease_id = text(lease_id, "lease_id", 512)
@@ -481,8 +482,8 @@ class AdmissionStore:
         run_id = lease_id if run_id in (None, "") else text(run_id, "run_id", 1024)
         if pending_effect is not None:
             pending_effect = self._validate_pending_effect(pending_effect)
-        if not bypass_admission:
-            self.check_launch(provider, model, run_id, launch_context)
+        if not bypass_admission and not launched:
+            self.check_launch(provider, model, run_id, launch_context, quota_probe)
         with self._locked():
             state = self._load()
             now = self.clock()
@@ -697,7 +698,7 @@ def main(argv=None):
             context = {"route": {"mode": "agent", "runtime": provider},
                        "effort": args.effort, "lease_id": args.lease_id}
             if args.approve_token is not None:
-                context["approval_token"] = args.approve_token
+                context["astra_approval"] = args.approve_token
             if args.dry_run:
                 result = {"dry_run": True, "approval_token": preview_token(
                     provider, args.model, args.run_id or args.lease_id, context)}

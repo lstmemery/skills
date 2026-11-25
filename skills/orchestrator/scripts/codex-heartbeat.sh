@@ -176,8 +176,7 @@ PY_CONTINUE
       if [ ! -f "$until_f" ]; then
         echo "$now" > "$until_f"; log "CAPACITY $j $p backoff=300s"; wake "$j hit Codex model capacity, auto-continue in five minutes"
       fi
-      # A capacity nudge restarts Codex work, so it obeys the same quota floor.
-      if [ "${qleft:--1}" -gt 10 ] && [ ! -f "$until_f.sent" ] && [ "$now" -ge "$(( $(cat "$until_f") + 300 ))" ]; then
+      if [ ! -f "$until_f.sent" ] && [ "$now" -ge "$(( $(cat "$until_f") + 300 ))" ]; then
         if "$HERDR" pane send-text "$p" "$CAPACITY_MSG" && sleep "${HEARTBEAT_SEND_DELAY:-2}" && "$HERDR" pane send-keys "$p" Enter; then
           touch "$until_f.sent"; log "continued $j $p"; wake "$j continued after capacity wait"
         else
@@ -193,6 +192,9 @@ PY_CONTINUE
       [ "$active" -ge "$CAP" ] && break
       echo "$rows" | awk '{print $1}' | grep -qx "$j" && continue
       [ -f "backlog/task-$j.md" ] || continue
+      # A route the launch policy can never admit here is skipped until it changes.
+      key=$(cat "backlog/task-$j.md" "backlog/route-$j.json" 2>/dev/null | sha256sum)
+      [ "$(cat "refused-$j" 2>/dev/null)" = "$key" ] && continue
       cp "backlog/task-$j.md" "task-$j.md"; mkdir -p "out-$j"
       req=$(python3 -c 'import json;print(json.load(open("run/state.json"))["request_id"])' 2>/dev/null || echo "$name")
       python3 - "$j" "$req" <<'PY'
@@ -206,6 +208,12 @@ json.dump({"schema_version":1,"request_id":req,"concurrency":conc,"jobs":[{"job_
 PY
       if ! python3 "$H" add --run-dir run --defer-quota-recovery --host-contract "$HC" --manifest "add-$j.json" --policy "$P" --wait-seconds 30 > "add-$j.out" 2>&1 ||
          ! python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and not d.get("error") and isinstance(d.get("jobs"),list) else 1)' "add-$j.out"; then
+        case "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("refusal"))' "add-$j.out" 2>/dev/null)" in
+          assignment)
+            echo "$key" > "refused-$j"; log "add-refused $j (see add-$j.out); skipped until its route or task changes"
+            wake "$j refused by launch policy; change its route, or remove it from ORDER and launch it yourself"; continue ;;
+          policy) log "add-held $j (see add-$j.out); pending in the run"; continue ;;
+        esac
         log "add-failed $j (see add-$j.out)"; wake "adding $j failed"; break
       fi
       log "added $j"; active=$((active+1))

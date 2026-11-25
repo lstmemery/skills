@@ -179,31 +179,42 @@ class ContinuationTest(unittest.TestCase):
         self.assertEqual(job["rate_limit_recoveries"], 1)
         self.assertEqual(result["jobs"][0]["continuation_count"], 1)
 
-    def test_policy_refusal_sends_nothing_and_keeps_the_recovery_budget(self):
+    def test_running_worker_continues_below_the_floor_and_without_quota(self):
         quota = self.root / "quota-fixture-bin" / "quota-axi"
-        healthy = quota.read_text()
-        for replacement in (healthy.replace("100}", "10}"), healthy.replace("'stale': False", "'stale': True"),
-                            "#!/bin/sh\nexit 1\n"):
+        for replacement in (quota.read_text().replace("100}", "0}"), "#!/bin/sh\nexit 1\n"):
             quota.write_text(replacement)
+            self.start_run({"runtime": "codex", "instruction": "Use Codex."},
+                           name=f"low-{len(replacement)}", restored=True)
             code, result = self.call()
-            self.assertEqual(code, 5, result)
-            self.assertIn("launch refused", result["message"])
-            job = load_json(self.run / "state.json")["jobs"][0]
-            self.assertEqual(job["rate_limit_recoveries"], 0)
-            self.assertIsNone(job["pending_effect"])
-            self.assertEqual(self.pane.events, [])
-        quota.write_text(healthy)
-        code, result = self.call()
-        self.assertEqual(code, 0, result)
+            self.assertEqual(code, 0, result)
 
-    def test_continuation_of_an_unapproved_astra_worker_is_refused(self):
+    def test_half_launched_job_finishes_launching_below_the_floor(self):
+        quota = self.root / "quota-fixture-bin" / "quota-axi"
+        quota.write_text(quota.read_text().replace("100}", "0}"))
+        engine = Engine(self.run, None, Deadline(30))
+        engine.load()
+        job = engine.state["jobs"][0]
+        for phase, pane, workspace in (("split", "owned:1", None), ("moved", "owned:1", "workspace:1"),
+                                       ("ready", "owned:1", "workspace:1")):
+            job.update(phase=phase, pane_id=pane, workspace_id=workspace)
+            with self.subTest(phase=phase):
+                self.assertTrue(engine.acquire_admission(job))
+        # A bounded retry of a launched job is the same job, not a new one.
+        job.update(phase="pending", pane_id=None, workspace_id=None,
+                   history=[{"action": "rate_limit_retry", "attempt_id": "earlier"}])
+        self.assertTrue(engine.acquire_admission(job))
+        # Before the first launch effect a refusal frees the slot it was holding.
+        job.update(history=[])
+        self.assertFalse(engine.acquire_admission(job))
+        self.assertEqual(engine.admission.status()["active_count"], 0)
+        self.assertFalse(job["admission_acquired"])
+
+    def test_running_astra_worker_without_a_token_continues(self):
         # A worker started before activation carries no token.
         self.start_run({"runtime": "codex", "provider": "codex", "model": "gpt-6.2-astra",
                         "effort": "xhigh", "instruction": "Use Astra."}, name="astra", restored=True)
         code, result = self.call()
-        self.assertEqual(code, 5, result)
-        self.assertIn("approval token", result["message"])
-        self.assertEqual(self.pane.events, [])
+        self.assertEqual(code, 0, result)
 
     def test_supervised_followup_keeps_the_recovery_fence(self):
         code, result = self.call("status", extra=["--defer-quota-recovery"])

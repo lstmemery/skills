@@ -15,22 +15,54 @@ from .records import JobError, fields, load_json, parse_json, text, version
 # The only jail tuple NativeTransport.preflight admits without a model selector.
 JAIL_DEFAULT_MODEL = "gpt-6.2-astra"
 JAIL_DEFAULT_EFFORT = "xhigh"
-CAPPED_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh")
-ASTRA_ID = re.compile(r"gpt-\d+(?:\.\d+)*-astra")
+CAPPED_EFFORTS = ("off", "none", "minimal", "low", "medium", "high", "xhigh")
+# A family is a whole word anywhere in a name; only an exact version, optionally
+# dated, can be approved or exempted.
+ASTRA = re.compile(r"(?<![a-z])astra(?![a-z])")
+CAPPED_FAMILY = re.compile(r"(?<![a-z])(?:astra|opus(?:plan)?)(?![a-z])")
+OVER_CAP_SUFFIX = re.compile(r"(?<![a-z])(?:max|ultra)(?![a-z])")
+ASTRA_ID = re.compile(r"gpt-[0-9]+(?:\.[0-9]+)*-astra(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?")
+PROBE_SECONDS = 10
 
 
 class LaunchRefused(JobError):
-    """A policy refusal made before any lease or host effect."""
+    """A policy refusal made before any lease or host effect.
 
-    def __init__(self, message):
+    `assignment` refusals cannot be cured by waiting; the others can.
+    """
+
+    def __init__(self, message, refusal="policy"):
         super().__init__("decision_needed", message)
+        self.refusal = refusal
 
 
-def check_codex_quota():
+class QuotaProbe:
+    """Read Codex quota at most once, within half of the caller's remaining time."""
+
+    def __init__(self, deadline=None):
+        self.deadline = deadline
+        self.refusal = None
+        self.done = False
+
+    def __call__(self):
+        if not self.done:
+            # The other half is left for independent jobs in the same pass.
+            timeout = (PROBE_SECONDS if self.deadline is None
+                       else min(PROBE_SECONDS, self.deadline.remaining() / 2))
+            try:
+                check_codex_quota(timeout)
+            except LaunchRefused as error:
+                self.refusal = str(error)
+            self.done = True
+        if self.refusal is not None:
+            raise LaunchRefused(self.refusal)
+
+
+def check_codex_quota(timeout=PROBE_SECONDS):
     try:
         result = subprocess.run(
             ["quota-axi", "--provider", "codex", "--json", "--no-credential-refresh"],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
         )
         if result.returncode != 0:
             raise ValueError("quota command failed")
@@ -58,12 +90,17 @@ def native_model(value):
     return re.sub(r"[\s_]+", "-", value.strip().casefold().rsplit("/", 1)[-1])
 
 
+def launch_context(spec, run_dir):
+    """The assignment as an approval sees it: one job in one run directory."""
+    return {**spec, "run_dir": str(run_dir)}
+
+
 def model_names(model, context):
-    """Every name this launch carries, so an alias cannot hide the family."""
+    """Every full name this launch carries, so an alias cannot hide the family."""
     requested = [context.get("model")]
     requested += [(context.get(key) or {}).get("model")
                   for key in ("override", "requested_override", "model_route")]
-    return {model, *(native_model(name) for name in requested if isinstance(name, str))}
+    return {name.casefold() for name in (model, *requested) if isinstance(name, str)}
 
 
 def launch_tuple(model, context):
@@ -81,7 +118,7 @@ def launch_tuple(model, context):
 
 
 def approval_token(provider, model, request_id, context):
-    spec = {key: value for key, value in context.items() if key != "approval_token"}
+    spec = {key: value for key, value in context.items() if key != "astra_approval"}
     model, effort, _ = launch_tuple(model, spec)
     identity = {"gate": "host-astra-v1", "provider": provider, "model": model,
                 "effort": effort, "request_id": request_id, "spec": spec}
@@ -92,7 +129,7 @@ def approval_token(provider, model, request_id, context):
 def preview_token(provider, model, request_id, context):
     """Offer a token only for a host launch that names an exact Astra version."""
     native, _, jailed = launch_tuple(model, context)
-    if jailed or ASTRA_ID.match(native) is None:
+    if jailed or ASTRA_ID.fullmatch(native) is None:
         return None
     return approval_token(provider, model, request_id, context)
 
@@ -127,26 +164,33 @@ def override_rules(path, now):
     return rules if issued <= now < expires else {}
 
 
+def check_effort(names, effort):
+    """Cap Astra and Opus at xhigh, inside and outside the jail."""
+    capped = [name for name in names if CAPPED_FAMILY.search(name)]
+    if capped and (effort not in CAPPED_EFFORTS
+                   or any(OVER_CAP_SUFFIX.search(name) for name in capped)):
+        raise LaunchRefused("Astra and Claude Opus require explicit effort at or below xhigh", "assignment")
+
+
 def check_assignment(provider, model, request_id, context):
     """Gates fixed by the assignment itself; waiting cannot satisfy them."""
     native, effort, jailed = launch_tuple(model, context)
     if native == "default" and not jailed:
-        raise LaunchRefused("host launches require an explicit resolved model")
-    names = model_names(native, context)
-    astra = any("astra" in name for name in names)
-    if astra and not jailed:
-        if ASTRA_ID.match(native) is None:
-            raise LaunchRefused("host Astra requires an approval token for an exact version ID; aliases are refused")
-        supplied = context.get("approval_token")
+        raise LaunchRefused("host launches require an explicit resolved model", "assignment")
+    names = model_names(model, context) | {native}
+    if not jailed and any(ASTRA.search(name) for name in names):
+        if ASTRA_ID.fullmatch(native) is None:
+            raise LaunchRefused("host Astra requires an approval token for an exact version ID; aliases are refused",
+                                "assignment")
+        supplied = context.get("astra_approval")
         expected = approval_token(provider, model, request_id, context)
         if (not isinstance(supplied, str) or re.fullmatch(r"[0-9a-f]{64}", supplied) is None
                 or not hmac.compare_digest(supplied, expected)):
-            raise LaunchRefused("host Astra requires the matching dry-run approval token")
-    if (astra or any("opus" in name for name in names)) and effort not in CAPPED_EFFORTS:
-        raise LaunchRefused("Astra and Claude Opus require explicit effort at or below xhigh")
+            raise LaunchRefused("host Astra requires the matching dry-run approval token", "assignment")
+    check_effort(names, effort)
 
 
-def check_launch(provider, model, request_id, context, override_path, now):
+def check_launch(provider, model, request_id, context, override_path, now, quota_probe=None):
     check_assignment(provider, model, request_id, context)
     native, _, jailed = launch_tuple(model, context)
     rules = override_rules(override_path, now)
@@ -159,4 +203,4 @@ def check_launch(provider, model, request_id, context, override_path, now):
                   or ("/" in model and billing_pool(model.split("/", 1)[0]) == "codex"))
     exempt = jailed and ASTRA_ID.fullmatch(native) is not None
     if uses_codex and not exempt and not rules.get("suspend_codex_quota_floor"):
-        check_codex_quota()
+        (quota_probe or QuotaProbe())()

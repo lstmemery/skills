@@ -7,8 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from herdr_jobs.admission import AdmissionStore
-from herdr_jobs.admission_gates import JAIL_DEFAULT_EFFORT, LaunchRefused
+from herdr_jobs.admission_gates import JAIL_DEFAULT_EFFORT, JAIL_DEFAULT_MODEL, check_effort
 from herdr_jobs.records import JobError, fields, identifier, load_json, now, save, text, version
 
 
@@ -26,15 +25,10 @@ def resolve_launcher(argv0, which=shutil.which):
     return path
 
 
-def check_gates(options, attempt_id):
-    """Apply the shared launch gates to every model and effort the options name.
-
-    Jailed Astra needs no approval and no quota; the effort cap still applies,
-    and any other jailed Codex model keeps the quota floor.
-    """
+def check_effort_cap(options):
+    """Cap every named effort for every named model; an unnamed one is the jail default."""
     models, efforts = [], []
-    flags = {"-m": "model", "--model": "model", "-c": "config", "--config": "config",
-             "-p": "profile", "--profile": "profile"}
+    flags = {"-m": "model", "--model": "model", "-c": "config", "--config": "config"}
     items = iter(options)
     for item in items:
         name, separator, value = item.partition("=")
@@ -47,20 +41,14 @@ def check_gates(options, attempt_id):
             continue
         if kind == "config":
             key, _, value = value.partition("=")
-            kind = {"model": "model", "profile": "profile",
-                    "model_reasoning_effort": "effort"}.get(key.strip())
+            kind = {"model": "model", "model_reasoning_effort": "effort"}.get(key.strip())
             value = value.strip().strip("\"'")
-        if kind == "profile":
-            raise LaunchRefused("a jail profile hides its model and effort; name them explicitly")
         if kind == "model":
-            models.append(value)
+            models.append(value.casefold())
         elif kind == "effort":
             efforts.append(value)
-    store = AdmissionStore()
-    for model in models or ["default"]:
-        for effort in efforts or [JAIL_DEFAULT_EFFORT]:
-            store.check_launch("codex", model, attempt_id,
-                               {"route": {"mode": "jail", "runtime": "codex"}, "effort": effort})
+    for effort in efforts or [JAIL_DEFAULT_EFFORT]:
+        check_effort(models or [JAIL_DEFAULT_MODEL], effort)
 
 
 def prepare_scratch(request, cwd, task=None):
@@ -112,7 +100,7 @@ def execute(request, run_process=subprocess.run, which=shutil.which):
     text(argv[-1], "task")
     exit_path = text(request["exit_path"], "exit path", 4096)
     try:
-        check_gates(argv[5:-1], request["attempt_id"])
+        check_effort_cap(argv[5:-1])
         launcher = resolve_launcher(argv[0], which)
         root, rewrite = prepare_scratch(request, cwd, argv[-1])
     except (JobError, OSError):

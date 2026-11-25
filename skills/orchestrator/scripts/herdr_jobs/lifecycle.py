@@ -322,6 +322,7 @@ class JobLifecycle:
                 "provider_active": observation.get("provider_active", 0),
                 "cap": observation.get("cap", 1),
                 "retry_at": observation.get("retry_at"),
+                **({"detail": observation["detail"]} if observation.get("detail") else {}),
             })
             state["pending_effect"] = None
             _set_issue(state, None if admitted else "waiting for provider admission")

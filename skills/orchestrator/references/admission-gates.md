@@ -1,68 +1,78 @@
 # Launch admission gates
 
 `scripts/herdr_jobs/admission.py` applies
-`scripts/herdr_jobs/admission_gates.py` before reserving or reacquiring a launch
-lease. Capacity and observed provider backoff remain enforced. A gate refusal
-returns `decision_needed`; no new lease or pane effect is created.
+`scripts/herdr_jobs/admission_gates.py` to a new job, once, before its first
+launch effect. Capacity and observed provider backoff remain enforced. A refusal
+creates no lease or pane effect and releases a lease reserved just before it.
+Running workers continue: a job that has begun launching finishes, is continued,
+nudged, restored or retried without these gates.
 
 - Host Astra (any version, `gpt-6-astra` and `gpt-6.2-astra` included) requires
   Matt's explicit approval of the exact preview token. Any resolved or requested
-  name containing `astra` counts, so a catalog alias cannot hide the family. Only
-  an exact version can be approved: an unversioned alias gets no token and is
-  refused, and a token for one version never admits another. Prefer `gpt-6.2-sol`
-  when Astra is not approved. Jailed Astra needs no token.
-- Astra and Claude Opus require explicit effort at or below `xhigh`, including
-  inside the jail. Implicit/`auto` effort cannot establish the ceiling. Luna
-  `max` and Sol `max` remain allowed.
+  name with `astra` as a whole word counts, wherever it appears, so a catalog
+  alias or suffix cannot hide the family. Only an exact version, optionally with
+  a `-YYYY-MM-DD` date, can be approved: other names get no token and are
+  refused, and a token for one version never admits another. Prefer
+  `gpt-6.2-sol` when Astra is not approved. Jailed Astra needs no token.
+- Astra and Claude Opus (`astra`, `opus` or `opusplan` as a whole word) require
+  explicit effort at or below `xhigh`, including inside the jail; pass `xhigh`
+  if a route defaults higher. Implicit/`auto` effort and a `max`/`ultra` suffix
+  in the name are refused. Luna `max` and Sol `max` remain allowed.
 - New Codex launches require more than 10% remaining in every reported window.
-  The gate runs exactly `quota-axi --provider codex --json --no-credential-refresh`,
-  with a 10-second timeout. It requires one Codex provider, `state.status: "fresh"`,
+  The gate runs exactly `quota-axi --provider codex --json --no-credential-refresh`
+  at most once per call, for at most 10 seconds and half of the call's remaining
+  budget. It requires one Codex provider, `state.status: "fresh"`,
   `state.stale: false`, no error, a nonempty windows array, and finite
   `percentRemaining` values in [0, 100]. Errors, stale/unknown state, invalid
-  windows and unreadable output refuse launch. Provider aliases share the check;
-  a Codex runtime cannot evade it by selecting another provider. Jailed Astra
-  alone is exempt from this quota check, by exact version ID. Other jail routes
-  retain the floor when they use Codex.
+  windows and unreadable output refuse every Codex launch in that call. Provider
+  aliases share the check; a Codex runtime cannot evade it by selecting another
+  provider. In managed admission jailed Astra alone is exempt, by exact version.
 - New host launches need an explicit resolved model; an unresolved default is refused.
 
 ## Paths covered
 
 | Path | Gate |
 |---|---|
-| `run`, `add` (managed and native dispatch) | Approval and effort are checked after discovery and before the job is pinned in run state; a refusal leaves a preflight hold, so the same run directory accepts the corrected manifest |
-| Every launch effect, `resume`, requeue and bounded rate-limit retry | All gates rerun on each lease acquisition, including one already held |
-| `continue` (same-pane quota recovery) | All gates run before intent is journaled; a refusal sends nothing and keeps the recovery budget |
-| Reducer adapter | Admission and `start`/`prompt`/`jail` recheck; a refusal is an admission wait, retried on the next run |
+| `run`, `add` (managed and native dispatch) | Approval and effort are checked after discovery and before the job is pinned in run state; a refusal leaves one preflight hold, so the same run directory accepts the corrected manifest |
+| First launch effect, on `run`, `add` or `resume` | All gates |
+| Later launch effects, `continue`, bounded rate-limit retry, restored leases | None: the job is no longer new |
+| Reducer adapter | All gates at the first admission |
 | `herdr-admission.py acquire` | All gates |
 | `herdr-admission.py release`, cleanup and finish | Free a slot only; the next launch is gated |
 | `local-lane.py` | Shared admission; the local pool uses no Codex quota |
-| `native-jail-runner.py` | Effort cap, and the floor for jailed Codex models other than Astra; a profile is refused because it hides both |
-| `codex-heartbeat.sh` | Its own floor precedes `resume`/`add` and the capacity nudge; the helper gates again. It ignores dated exceptions, so it can only be stricter |
+| `native-jail-runner.py` | Effort cap only; it reads neither host quota nor the exception file |
+| `codex-heartbeat.sh` | Its own floor precedes `resume`/`add`, and the helper gates again. It ignores dated exceptions, so it can only be stricter |
 
-A refused job does not starve independent jobs: the call finishes one pass over
-the run, then reports the refusal. Running workers continue. Restoring their
-accounting uses the internal `bypass_admission` path, which never authorizes a
-launch. `jail-runner.py` accepts only the fixed default command that managed
-admission already gated; its tuple is preflight-attested as Codex Astra xhigh.
-These gates do not see commands typed into a pane by hand.
+A job refused at launch stays pending without a lease and shows
+`admission_wait.reason: "policy"` with the reason in `detail`. Like a capacity
+wait it is not a task failure: independent jobs proceed, `resume` and `status`
+succeed, and the hold clears when a later call finds the job admissible. `run`
+and `add` return `decision_needed` only for a job they were asked to launch,
+with `refusal: "assignment"` (waiting cannot cure it) or `"policy"`. A held job
+can be cancelled through `finish`.
 
-A host Astra worker started before activation has no token, so `continue`
-refuses it; recover it manually.
+The heartbeat cannot approve Astra. It skips a backlog route refused as an
+assignment until that route or task changes, leaving one hold and one wake, and
+the route stays pending in `ORDER` until the coordinator acts.
+
+`jail-runner.py` accepts only the fixed default command that managed admission
+already gated; its tuple is preflight-attested as Codex Astra xhigh. These gates
+do not see commands typed into a pane by hand.
 
 ## Exact-job approval
 
 Run the usual `herdr-jobs.py run --manifest ... --policy ... --run-dir ...
 --preview` (or native dispatch preview). The host Astra job includes an
-`approval_token` when it names an exact Astra version, by ID or by a display name
+`astra_approval` digest, the approval token, when it names an exact Astra version, by ID or by a display name
 that spells the version (`GPT-6.2 Astra`). Preview is offline, so launch compares
 the token with the version discovery resolves and refuses a difference. Other
 jobs, jailed jobs and unversioned Astra aliases show a null token.
 Present the proposed job, exact Astra version and reason to Matt. After his
-explicit approval, copy that token into that job's top-level `approval_token`
+explicit approval, copy that token into that job's top-level `astra_approval`
 field and launch with the same request. Do not approve a token on Matt's behalf.
 
 As in `tools/torrents/safe_delete.py`, the token is a SHA-256 digest of canonical
-JSON and is compared in constant time. It binds the request ID, provider,
+JSON and is compared in constant time. It binds the request ID, run directory, provider,
 effective model/effort and complete prepared job (including task text, paths,
 route decision and scope), excluding the token itself. Changing the assignment
 requires another preview and approval. It is an exact-plan acknowledgement,
@@ -112,7 +122,10 @@ this skill change does not mutate the live agents checkout:
 - `/home/deadhand/agents/memory/effort-cap-xhigh.md`
 - `/home/deadhand/agents/memory/codex-quota-90-gate.md`
 - Their corresponding entries in `/home/deadhand/agents/memory/MEMORY.md`.
+- The Astra and effort bullets in this skill's [PREFERENCES.md](../PREFERENCES.md),
+  already reduced here to one line pointing at this file; check that the
+  installed copy carries that line.
 
-Remove those files and index entries when this candidate is integrated and the
-executable gate is activated. No live settings or jail controls are changed by
+Remove those memory files and index entries when this candidate is integrated and
+the executable gate is activated. No live settings or jail controls are changed by
 this candidate.
