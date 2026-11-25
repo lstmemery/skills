@@ -18,7 +18,7 @@ from .records import (MAX_RECEIPT_ARTIFACTS, JobError, atomic_bytes, bounded_fil
 from .retry import prepare_pi_run_profile
 from .local_lane import local_lane_instruction
 from .security import contains_secret_material
-from .transport import BudgetExpired, EffectUnknown, ForeignWorker, RateLimited
+from .transport import AgentNotFound, BudgetExpired, EffectUnknown, RateLimited
 from .model_ladder import billing_pool
 from .lifecycle import JobLifecycle, is_untrusted_cwd_issue
 from .worker_records import (DispositionInput, WorkerIdentity, record_disposition,
@@ -34,7 +34,9 @@ from .ticket_comments import TicketComments
 PHASES = {"pending", "split", "moved", "retry_ready", "ready", "submitted", "failed"}
 WORKER_DISPOSITIONS = {"completed", "blocked", "failed", "cancelled"}
 LAUNCH_ACTIONS = {"split", "move", "retry_setup", "start", "prompt", "jail"}
-POLICY_WAITS = ("policy", "assignment")
+# Refused by launch policy, or a refused retry that only the recovery fence defers.
+HELD_WAITS = ("policy", "assignment", "deferred")
+DEFERRED_RETRY = "fresh quota recovery deferred; coordinator effect reconciliation required"
 
 
 def never_launched(job):
@@ -160,8 +162,17 @@ class Engine:
         self.held[job["spec"]["job_id"]] = error
 
     def refresh_hold(self, job):
-        """Drop a policy hold that no longer applies to a job waiting for concurrency."""
-        if (job["admission_wait"] or {}).get("reason") not in POLICY_WAITS:
+        """Re-evaluate the hold of a job this pass will not launch.
+
+        A hold that no longer applies is dropped, or becomes a visible wait while
+        the retry fence defers its launch. Either way it is no job issue.
+        """
+        deferred = self.fresh_quota_recovery_deferred(job)
+        wait = job["admission_wait"] or {}
+        held = wait.get("reason") in HELD_WAITS
+        if job["issue"] == DEFERRED_RETRY and (held or not deferred):
+            job["issue"] = None
+        if not held:
             return
         try:
             self.admission.check_launch(job["provider"], job["admission_model"],
@@ -170,7 +181,9 @@ class Engine:
         except LaunchRefused as error:
             self.hold_launch(job, error)
         else:
-            job["admission_wait"] = None
+            job["admission_wait"] = ({**wait, "reason": "deferred",
+                                      "detail": "fresh quota recovery deferred; a plain resume launches it"}
+                                     if deferred else None)
 
     def owned_admission_lease(self, job):
         lease = next((item for item in self.admission.status()["leases"]
@@ -197,6 +210,8 @@ class Engine:
             delay = retry_after
             source = signal.get("source") or "metadata"
         backoff = self.admission.note_rate_limit(job["provider"], job["admission_model"], delay, source)
+        if self.quota_probe is not None:
+            self.quota_probe.expire()
         job["rate_limit_seen"] = True
         job["rate_limit_until"] = backoff["retry_at"]
         job["history"].append({"action": "provider_rate_limit", "attempt_id": job["attempt_id"],
@@ -215,8 +230,6 @@ class Engine:
         if job["rate_limit_recoveries"] >= 1:
             job["issue"] = "provider usage limit persisted after the single bounded recovery; coordinator review required"
             return False
-        if self.quota_probe is not None:
-            self.quota_probe.expire()
         previous = {"attempt_id": job["attempt_id"], "agent_name": job["agent_name"],
                     "host_output": job["host_output"], "worker_output": job["worker_output"],
                     "exit_record": job["exit_record"], "pane_id": job["pane_id"]}
@@ -676,7 +689,7 @@ class Engine:
             if job["admission_wait"] is not None:
                 wait = fields(job["admission_wait"], ["reason", "provider", "provider_active", "cap", "retry_at"],
                               ["detail"], label="admission wait")
-                if wait["reason"] not in ("capacity", "backoff", *POLICY_WAITS):
+                if wait["reason"] not in ("capacity", "backoff", *HELD_WAITS):
                     raise JobError("conflict", "stored admission wait reason is invalid")
                 if "detail" in wait:
                     text(wait["detail"], "admission wait detail", 2000)
@@ -1133,8 +1146,13 @@ class Engine:
 
     def launch(self, job):
         if self.fresh_quota_recovery_deferred(job):
-            job["issue"] = "fresh quota recovery deferred; coordinator effect reconciliation required"
+            self.refresh_hold(job)
+            # A held retry is already visible in its wait and blocks nothing else.
+            if (job["admission_wait"] or {}).get("reason") not in HELD_WAITS:
+                job["issue"] = DEFERRED_RETRY
             return
+        if job["issue"] == DEFERRED_RETRY:
+            job["issue"] = None
         spec = job["spec"]
         reason = waiting_reason(self.state, spec)
         if reason:
@@ -1375,7 +1393,7 @@ class Engine:
             try:
                 observation = self.transport.observe(owner)
             except JobError as error:
-                if not rejected or isinstance(error, ForeignWorker):
+                if not (rejected and isinstance(error, AgentNotFound)):
                     raise
                 observation = {"identity_verified": True, "state": "exited"}
             if (observation.get("identity_verified") is not True

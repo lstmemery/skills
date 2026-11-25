@@ -42,8 +42,8 @@ class EffectUnknown(Exception):
         self.start_diagnostic = start_diagnostic
 
 
-class ForeignWorker(JobError):
-    """The owned pane shows a worker that is not this job's."""
+class AgentNotFound(JobError):
+    """Herdr confirmed that the pane has no agent."""
 
 
 class RateLimited(Exception):
@@ -81,6 +81,19 @@ def orchestrator_help_contract_bytes(output):
 def _cli_command_name(argv):
     parts = [Path(argv[0]).name, *argv[1:3]]
     return " ".join(parts)
+
+
+def agent_not_found(argv, *streams):
+    """Whether an `agent get` failure is Herdr's structured not-found reply."""
+    if argv[1:3] != ["agent", "get"]:
+        return False
+    for stream in streams:
+        try:
+            if json.loads(stream)["error"]["code"] == "agent_not_found":
+                return True
+        except (ValueError, KeyError, TypeError):
+            continue
+    return False
 
 
 def cli_diagnostic(argv, exit_code, stdout, stderr):
@@ -285,7 +298,8 @@ class NativeTransport:
         code, output, error_output = command(argv, self.deadline)
         if code:
             diagnostic = cli_diagnostic(argv, code, output, error_output)
-            raise JobError("unavailable_capability", cli_diagnostic_message(diagnostic))
+            error = AgentNotFound if agent_not_found(argv, output, error_output) else JobError
+            raise error("unavailable_capability", cli_diagnostic_message(diagnostic))
         return output
 
     def read(self, argv):
@@ -821,10 +835,10 @@ class NativeTransport:
         # there and identity rests on the helper-owned pane plus kind.
         name = at(result, paths["agent_name"]) if paths["agent_name"] is not None else None
         if pane != job["pane_id"] or kind != job["spec"]["kind"]:
-            raise ForeignWorker("unavailable_capability", "observed worker identity differs from the owned job")
+            raise JobError("unavailable_capability", "observed worker identity differs from the owned job")
         if (paths["agent_name"] is not None and job["spec"]["route"]["mode"] == "agent"
                 and name != job["agent_name"]):
-            raise ForeignWorker("unavailable_capability", "observed agent name differs from the owned job")
+            raise JobError("unavailable_capability", "observed agent name differs from the owned job")
         state = at(result, paths["agent_state"])
         if state not in ("idle", "done", "working", "blocked", "unknown"):
             raise JobError("unavailable_capability", "unrecognized worker lifecycle state")

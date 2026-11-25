@@ -20,7 +20,7 @@ from herdr_jobs.codex_model import STATUS_LINE_OVERRIDE, startup_probe
 from herdr_jobs.engine import Engine
 from herdr_jobs.records import (JobError, digest, effort_arguments, jail_context_path, load_json, prepare,
                                 protected_paths_record, save, validate_required_context)
-from herdr_jobs.transport import (Deadline, EffectUnknown, NativeTransport, RateLimited,
+from herdr_jobs.transport import (AgentNotFound, Deadline, EffectUnknown, NativeTransport, RateLimited,
                                   orchestrator_help_contract_bytes)
 
 
@@ -1109,6 +1109,29 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(start[-5:], ["-c", "model_providers.vendor.request_max_retries=8",
                                       "-c", "model_providers.vendor.stream_max_retries=10",
                                       "Assigned work"])
+
+    def test_only_a_structured_agent_get_reply_confirms_a_missing_agent(self):
+        self.adapter.raw = NativeTransport.raw.__get__(self.adapter, NativeTransport)
+        self.adapter.binding["paths"] = {"agent_pane_id": ["pane"], "agent_kind": ["kind"],
+                                         "agent_name": ["name"], "agent_state": ["state"]}
+        missing = b'{"error":{"code":"agent_not_found","message":"none"}}'
+        replies = ((missing, b"", True), (b"", missing, True),
+                   (b'{"error":{"message":"agent not found"}}', b"agent_not_found", False),
+                   (b'{"error":{"code":"pane_not_found"}}', b"", False), (b"", b"", False),
+                   (b'{"error":"agent_not_found"}', b"", False), (b'["agent_not_found"]', b"", False))
+        for stdout, stderr, confirmed in replies:
+            def command(argv, deadline, cwd=None):
+                if argv[:3] == ["herdr", "pane", "read"]:
+                    return 0, b"$ ", b""
+                return 1, stdout, stderr
+            with self.subTest(stdout=stdout, stderr=stderr), patch("herdr_jobs.transport.command", command):
+                with self.assertRaises(JobError) as caught:
+                    self.adapter.observe(self.job)
+                self.assertIs(isinstance(caught.exception, AgentNotFound), confirmed)
+        with patch("herdr_jobs.transport.command", lambda argv, deadline: (1, missing, b"")):
+            with self.assertRaises(JobError) as caught:
+                self.adapter.raw(["herdr", "pane", "read"])
+        self.assertNotIsInstance(caught.exception, AgentNotFound)
 
     def test_failed_codex_start_retains_redacted_cli_output_when_identity_probe_fails(self):
         self.job["pending_effect"] = {"action": "start"}

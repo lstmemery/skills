@@ -28,8 +28,10 @@ fresh worker, so its attempt passes them again with the job's own approval.
   `state.stale: false`, no error, a nonempty windows array, and finite
   `percentRemaining` values in [0, 100]. Errors, stale/unknown state, invalid
   windows and unreadable output refuse every Codex launch in that call. A healthy
-  reading serves the whole call, so quota that falls meanwhile is overshot by at
-  most the launches concurrency allows; an observed provider limit discards it. Provider
+  reading serves the whole call: if quota falls meanwhile, one call can start
+  several short jobs on it, since concurrency bounds how many run at a time, not
+  how many start. The first provider limit observed for an attempt discards the
+  reading, also when that job's recovery is spent. Provider
   aliases share the check; a Codex runtime cannot evade it by selecting another
   provider. In managed admission jailed Astra alone is exempt, by exact version.
 - New host launches need an explicit resolved model; an unresolved default is refused.
@@ -57,12 +59,22 @@ succeed, and the hold clears when a later call finds the job admissible. `run`
 and `add` return `decision_needed` only for a job they were asked to launch,
 with `refusal: "assignment"` or `"policy"`. A held job can be cancelled through
 `finish`; for a held retry that also verifies its previous worker inactive and
-closes that workspace.
+closes that workspace. If the provider rejected that worker's start, only Herdr's
+structured `agent_not_found` reply shows that no worker remains; any other failed
+or unrecognized observation refuses and leaves the workspace open.
+
+`--defer-quota-recovery` callers, the heartbeat included, never launch a fresh
+retry. A held retry they find admissible shows `admission_wait.reason: "deferred"`
+and blocks neither the run nor other backlog; a plain `resume` launches it.
 
 The heartbeat cannot approve Astra. It skips a backlog route refused as an
 assignment until that route or task changes, leaving one hold and one wake, and
 the route stays pending in `ORDER` until the coordinator acts. While a run has a
-job held by policy, the heartbeat adds no further backlog for that provider.
+job held by policy, the heartbeat adds no further backlog for that provider. A backlog route must be a
+full tuple (`runtime`, `provider`, `model`, `effort`). For a partial one the
+heartbeat guesses the provider from `provider`, else `runtime`, else `codex`,
+while the helper completes it from the ladder, so it may be skipped while another
+provider is held, or added and held although its own provider already is.
 
 `jail-runner.py` accepts only the fixed default command that managed admission
 already gated; its tuple is preflight-attested as Codex Astra xhigh. These gates

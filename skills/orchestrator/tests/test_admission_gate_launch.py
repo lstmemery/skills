@@ -8,6 +8,7 @@ import time
 import unittest
 
 import test_jobs
+from herdr_jobs.engine import DEFERRED_RETRY
 from herdr_jobs.records import digest, encoded
 
 
@@ -260,6 +261,54 @@ class AdmissionGateLaunchTest(unittest.TestCase):
         self.assertEqual(code, 0, launched)
         self.assertEqual(len(set(self.starts())), 2)
 
+    def test_deferred_callers_leave_a_held_retry_visible_and_the_run_healthy(self):
+        self.rate_limited()
+        waits = lambda: self.waits()["job0"]
+        for quota, reason in ((5, "policy"), (90, "deferred"), (5, "policy"), (90, "deferred")):
+            self.set_quota(quota)
+            for operation in ("resume", "status"):
+                code, result = self.jobs.call(operation, defer_quota_recovery=True)
+                self.assertEqual(code, 0, result)
+            self.assertEqual(waits()["reason"], reason)
+            self.assertIsNone(self.jobs.state()["jobs"][0]["issue"])
+            self.assertEqual(len(self.starts()), 1)
+        self.jobs.configure()
+        code, launched = self.jobs.call("resume")
+        self.assertEqual(code, 0, launched)
+        self.assertEqual(len(self.starts()), 2)
+
+    def test_stale_deferral_issue_does_not_fail_a_plain_resume(self):
+        for quota, starts in ((5, 1), (90, 2)):
+            with self.subTest(quota=quota):
+                self.setUp()
+                self.rate_limited()
+                state = self.jobs.state()
+                state["jobs"][0]["issue"] = DEFERRED_RETRY
+                (self.jobs.run / "state.json").write_text(json.dumps(state))
+                self.set_quota(quota)
+                self.jobs.configure()
+                code, result = self.jobs.call("resume")
+                self.assertEqual(code, 0, result)
+                self.assertEqual(len(self.starts()), starts)
+
+    def test_spent_recovery_limit_discards_the_reading_for_other_jobs(self):
+        fixture = self.jobs
+        fixture.write_jobs(2, concurrency=1)
+        fixture.configure(jobs={"job0": "rate_limited_always", "job1": "working"})
+        # Two healthy readings: the first launch and the retry. Then nothing is left.
+        quota = fixture.root / "quota-fixture-bin" / "quota-axi"
+        reading = lambda value: json.dumps({"providers": [{
+            "provider": "codex", "state": {"status": "fresh", "stale": False},
+            "windows": [{"percentRemaining": value}]}]})
+        quota.write_text(f"#!/bin/sh\necho call >> '{fixture.root}/quota-calls'\n"
+                         f"if [ $(wc -l < '{fixture.root}/quota-calls') -gt 2 ]\nthen echo '{reading(0)}'\n"
+                         f"else echo '{reading(90)}'\nfi\n")
+        fixture.call(wait_seconds=2)
+        jobs = {job["spec"]["job_id"]: job for job in fixture.state()["jobs"]}
+        self.assertEqual(jobs["job0"]["rate_limit_recoveries"], 1)
+        self.assertEqual((jobs["job1"]["phase"], (jobs["job1"]["admission_wait"] or {}).get("reason")),
+                         ("pending", "policy"), jobs["job1"])
+
     def test_held_retry_is_cancelled_with_its_previous_workspace(self):
         for mode in ("rate_limited_once", "rate_limited_start_once"):
             with self.subTest(mode=mode):
@@ -290,9 +339,12 @@ class AdmissionGateLaunchTest(unittest.TestCase):
 
     def test_held_retry_cancellation_needs_an_observable_or_rejected_worker(self):
         for mode, fixture, cancelled in (
-                ("rate_limited_start_once", {"observation_error": "agent not found"}, True),
-                ("rate_limited_once", {"observation_error": "agent not found"}, False),
-                ("rate_limited_start_once", {"foreign_worker": True}, False)):
+                ("rate_limited_start_once", {"agent_not_found": True}, True),
+                ("rate_limited_once", {"agent_not_found": True}, False),
+                *(("rate_limited_start_once", {"observation_error": error}, False) for error in (
+                    "herdr agent get exited 1; response: agent not found",
+                    "observed worker identity differs from the owned job",
+                    "unrecognized worker lifecycle state", "Herdr pane read returned no terminal text"))):
             with self.subTest(mode=mode, fixture=fixture):
                 self.setUp()
                 self.rate_limited(mode)

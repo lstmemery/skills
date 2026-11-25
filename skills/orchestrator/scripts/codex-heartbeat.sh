@@ -225,7 +225,10 @@ PY_CONTINUE
 import json,sys,os
 j,req=sys.argv[1],sys.argv[2]
 extra=[l.strip() for l in open(f"backlog/editable-{j}.txt")] if os.path.exists(f"backlog/editable-{j}.txt") else []
-# ladder route: backlog/route-<job>.json holds the ladder row as an explicit tuple (Matt 2026-10-25)
+# ladder route: backlog/route-<job>.json holds the ladder row as an explicit tuple (Matt 2026-10-25):
+# runtime, provider, model and effort. The helper completes a partial route from the ladder, but
+# route_provider cannot: it reads provider, else runtime, else codex. A partial route can therefore be
+# skipped while another provider is held, or be added and held although its real provider already is.
 route=json.load(open(f"backlog/route-{j}.json")) if os.path.exists(f"backlog/route-{j}.json") else {"runtime":"codex","model":"gpt-6-luna","provider":"codex","effort":"low","instruction":"Ladder level 1 default (no route file)."}
 conc=json.load(open("run/state.json"))["request"]["concurrency"]
 json.dump({"schema_version":1,"request_id":req,"concurrency":conc,"jobs":[{"job_id":j,"name":j,"task_kind":"ordinary","task_file":f"task-{j}.md","cwd":".","output_expectation":f"out-{j}/report.md and out-{j}/DONE","writes_repository":False,"editable_paths":[f"out-{j}","/home/deadhand/.local/share/orchestrator/worktrees"]+[e for e in extra if e],"override":route}]},open(f"add-{j}.json","w"))
