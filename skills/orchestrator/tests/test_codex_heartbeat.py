@@ -319,10 +319,11 @@ class HeartbeatReplayTest(unittest.TestCase):
         self.assertNotIn('approv', (self.run / 'add-b.json').read_text())
         # A changed route is offered again; a policy hold is pinned, not refused for good.
         self.config['refusal'] = 'policy'
+        self.config['rows'].pop()
         (self.run / 'backlog/route-b.json').write_text('{"runtime":"codex","model":"gpt-6-luna",'
                                                        '"provider":"codex","effort":"low","instruction":"x"}')
         self.replay()
-        self.assertEqual(manifests(), ['add-b.json', 'add-c.json', 'add-b.json'])
+        self.assertEqual(manifests(), ['add-b.json', 'add-c.json'] * 2)
         self.assertIn('add-held b', (self.run / 'heartbeat.log').read_text())
 
     def test_backlog_preserves_stored_concurrency_and_capacity(self):

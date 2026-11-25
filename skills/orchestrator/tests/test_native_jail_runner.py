@@ -188,6 +188,7 @@ class NativeJailRunnerTests(unittest.TestCase):
                         ("--config=model_reasoning_effort=max",), ("-cmodel_reasoning_effort=ultra",),
                         ("-m", "gpt-6.2-astra/x", "-c", "model_reasoning_effort=max"),
                         ("-m", "gpt-6.2-astra:max"),
+                        ("-c", "model_reasoning_effort=max", "-m"),
                         ("-m", "gpt-6-luna", "-c", 'model="gpt-6.2-astra"', "-c", "model_reasoning_effort=max"),
                         ("-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=xhigh",
                          "-c", "model_reasoning_effort=max")):

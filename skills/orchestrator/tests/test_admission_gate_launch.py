@@ -212,15 +212,16 @@ class AdmissionGateLaunchTest(unittest.TestCase):
 
     def test_hold_clears_for_a_job_that_waits_only_for_concurrency(self):
         fixture = self.jobs
-        fixture.write_jobs(2, concurrency=1)
-        fixture.configure(jobs={"job0": "working", "job1": "working"})
+        fixture.write_jobs(3, concurrency=1)
+        fixture.configure(jobs={"job0": "working"})
         self.set_quota(10)
         self.assertEqual(fixture.call()[0], 5)
-        self.assertEqual([wait["reason"] for wait in self.waits().values()], ["policy", "policy"])
+        self.assertEqual([wait["reason"] for wait in self.waits().values()], ["policy"] * 3)
         self.set_quota(90)
         code, resumed = fixture.call("resume")
         self.assertEqual(sum(event["action"] == "start" for event in fixture.events()), 1)
-        self.assertEqual(self.waits(), {"job0": None, "job1": None})
+        self.assertEqual(self.waits(), {"job0": None, "job1": None, "job2": None})
+        self.assertEqual(self.quota_calls(), 2)
 
     def test_quota_is_read_once_per_call_and_only_before_launch(self):
         fixture = self.jobs

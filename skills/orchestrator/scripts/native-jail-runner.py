@@ -43,7 +43,8 @@ def check_effort_cap(options):
             key, _, value = value.partition("=")
             kind = {"model": "model", "model_reasoning_effort": "effort"}.get(key.strip())
             value = value.strip().strip("\"'")
-        if kind == "model":
+        # An empty name leaves the jail default in place.
+        if kind == "model" and value:
             models.append(value.casefold())
         elif kind == "effort":
             efforts.append(value)
