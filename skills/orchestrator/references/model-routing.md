@@ -22,7 +22,7 @@ policy tuples never become an automatic fallback.
 
 Choose the level best suited to the assignment up front; do not require a
 level-1 attempt first. Deterministic tool operations need no agent. Luna covers
-cheap, bounded work; Terra low through high covers the middle; Sol high/max
+cheap, bounded work; Terra low through high covers the middle; Sol high/xhigh
 covers complex implementation and diagnosis. Level 8 remains the existing
 ceiling. These are routing hypotheses to validate against acceptance checks,
 not guarantees inferred from model names or a composite benchmark.
@@ -108,14 +108,14 @@ registry, context packet, retries, checks, latency, and cost.
 
 | Worker or orchestrator | Starting contract | Calibration and promotion signal |
 |---|---|---|
-| Claude Code + Opus 5.5 orchestrator | Complete handoffs, hooks/permission rules, high effort for synthesis | Compare high with max on a fixed regression set; treat max-turn output as partial until checked. |
-| Codex + gpt-6.1-sol orchestrator | Outcome-first brief, transport-bound IDs, deterministic trace checks | Use high for ordinary orchestration; promote to max only for measured high-risk synthesis or debugging. |
+| Claude Code + Opus 5.5 orchestrator | Complete handoffs, hooks/permission rules, high effort for synthesis | Start high; compare with xhigh on a fixed regression set when a specific synthesis failure warrants it. |
+| Codex + gpt-6.2-sol orchestrator | Outcome-first brief, transport-bound IDs, deterministic trace checks | Use high for ordinary orchestration; promote to xhigh only for measured high-risk synthesis or debugging. |
 | Codex CLI + gpt-6-luna low | Literal mode, short context packet, exact fields, one or two named checks | Retain low only after exact-ID, schema-recovery, and forbidden-edit cases pass; raise on ambiguity or cross-file effects. |
 | Codex CLI + gpt-6-luna medium | Same authority boundary with a bounded tool loop | Keep for cheap bounded tasks whose external checks pass. |
 | Codex CLI + gpt-6.1-terra low/medium/high | Scoped implementation or investigation with explicit acceptance checks | Compare against replaced Luna and Sol routes on acceptance, retries, elapsed time, and observed quota use; choose the best-fit effort up front. |
-| Codex CLI + gpt-6.1-sol high/max | Multi-file implementation with explicit protected paths and acceptance tests | Use high as baseline; reserve max for difficult diagnosis or targeted review after a cheaper pass exposes real uncertainty. |
+| Codex CLI + gpt-6.2-sol high/xhigh | Multi-file implementation with explicit protected paths and acceptance tests | Use high as baseline; reserve xhigh for difficult diagnosis or targeted review after a cheaper pass exposes real uncertainty. |
 | Claude Code + Sonnet 5.5 | Complete subagent prompt, allowlist, max-turn bound, and acceptance checks | Start medium/high for routine implementation or exploration; promote to Opus for unresolved ambiguity or long-horizon synthesis. |
-| Claude Code + Opus 5.5 worker | Hard diagnosis or independent review with deterministic oracle | Start high; use max only when the unresolved case has enough decision value. |
+| Claude Code + Opus 5.5 worker | Hard diagnosis or independent review with deterministic oracle | Start high; test xhigh only when a specific unresolved check justifies the added effort. |
 | Jailed Codex + gpt-6.2-astra xhigh | Required-context manifest with exact quotes, source roles, and an external evaluator | Xhigh is suitable for deep evidence chains; use a cheaper extractor before synthesis when that reduces cost without weakening evidence. |
 | omp / oh-my-pi | Validate installed task-agent metadata, effort mapping, structured output, and isolation policy | Use cheap roles for literal slices and slower roles for inference only after the configured ceiling and retry behavior are verified. |
 
@@ -123,6 +123,8 @@ Worker mode stays explicit in every brief and never selects a ladder level.
 Use ambiguity, cross-file impact, and conflicting evidence to select the
 initial level. Subsequent escalation requires the demonstrated failure evidence
 described above; confidence or extra tokens alone are not promotion evidence.
+
+Use `gpt-6.2-sol` for Codex levels 6 and 7 at high and max effort, respectively.
 
 ## Fallback and quota evidence
 
@@ -212,9 +214,13 @@ contain only `opus`/`sonnet` aliases. That does not verify the CSV's exact
 Claude versions: hold the affected choice until a complete exact runtime catalog
 or the operator-attested exact host catalog is verified. A missing attestation
 leaves partial alias discovery refused; an existing attestation must be well
-formed and list the requested model/effort. Level 8 can recover to its configured Codex fallback with
-that evidence. Levels 1–7 keep their Codex primaries; an unavailable Claude
-fallback is a gap, not permission to invent another route.
+formed and list the requested model/effort. Level 8 host recovery to the
+configured `gpt-6-astra` fallback requires the existing fallback evidence,
+exact model discovery, and explicit user permission for a host Astra worker.
+Without that permission, consider the ordinary host Sol route in
+[preferences](../PREFERENCES.md) as a new assignment if it fits the user's
+constraints and admission rules. Levels 1–7 keep their Codex primaries; an
+unavailable Claude fallback is a gap, not permission to invent another route.
 
 ## Preserved routes and migration
 

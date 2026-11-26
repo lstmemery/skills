@@ -4,6 +4,6 @@ level,primary_model,primary_effort,primary_harness,primary_provider,fallback_mod
 3,gpt-6.1-terra,low,codex,codex,claude-sonnet-5-5,medium,claude,claude
 4,gpt-6.1-terra,medium,codex,codex,claude-sonnet-5-5,high,claude,claude
 5,gpt-6.1-terra,high,codex,codex,claude-sonnet-5-5,medium,claude,claude
-6,gpt-6.1-sol,high,codex,codex,claude-sonnet-5-5,medium,claude,claude
-7,gpt-6.1-sol,max,codex,codex,claude-sonnet-5-5,high,claude,claude
+6,gpt-6.2-sol,high,codex,codex,claude-sonnet-5-5,medium,claude,claude
+7,gpt-6.2-sol,xhigh,codex,codex,claude-sonnet-5-5,high,claude,claude
 8,claude-opus-5-5,high,claude,claude,gpt-6-astra,high,codex,codex
