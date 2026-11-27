@@ -290,7 +290,7 @@ See the runnable [example manifest](../examples/manifest.json). UTF-8 JSON rejec
 | Record | Required fields | Optional fields |
 |---|---|---|
 | Manifest | `schema_version: 1`, `request_id: string`, `jobs: array` | `concurrency: integer`, `retry_override` |
-| Job | `job_id`, `name`, `task_kind`, `task_file`, `cwd`, `output_expectation`, `writes_repository: boolean` | `override`, `repository_worktree`, `repository_checkout`, `worker_result`, `task_class`, `model_level`, `model_fallback`, `worker_mode`, `protected_paths`, `editable_paths`, `acceptance_tests`, `required_context`, `tracker_writes`, `local_lane`, `independent_validator`, `local_lane_scope`, `review_of`, `review_kind`, `prior_head`, `candidate_branch`, `structured_brief` |
+| Job | `job_id`, `name`, `task_kind`, `task_file`, `cwd`, `output_expectation`, `writes_repository: boolean` | `override`, `repository_worktree`, `repository_checkout`, `worker_result`, `task_class`, `model_level`, `model_fallback`, `worker_mode`, `protected_paths`, `editable_paths`, `acceptance_tests`, `required_context`, `tracker_writes`, `local_lane`, `independent_validator`, `local_lane_scope`, `review_of`, `review_kind`, `prior_head`, `candidate_branch`, `structured_brief`, `ticket_id` |
 | Override | `instruction: string` | `runtime: string`, `model: string`, `provider: string`, `effort: string` |
 | Worker result | `task_id`, `assignment_revision` | none |
 
@@ -645,6 +645,37 @@ to be collected; create a new run directory only for that fresh attempt.
 The run concurrency and shared provider cap both apply. Managed jobs reserve provider capacity before the first pane is created and report the same provider-wide active count as the admission CLI. Capacity and backoff waits appear as `admission_wait` and do not count as task failures. Startup, working, blocked, and ambiguously active workers occupy slots. A worker with proven settled activity releases its slot while collection stays incomplete. Idle without a matching receipt or previously observed visible `Working` marker does not prove that the submitted prompt landed. An owned Codex `done` observation reconciles its pending prompt-bearing start and releases capacity while a missing receipt remains a collection error. The heartbeat may feed unrelated backlog when every unresolved effect is a verified live Codex start; those workers still count toward the concurrency cap. Other unresolved effects and unknown identities block new backlog. For non-Codex agents, the helper verifies the owned worker is idle after startup before sending the prompt, detects trust and authentication dialogs, then requires a matching receipt or visible `Working` marker. It never sends input to a startup dialog. A recognized 429 records model-specific backoff; after the response is terminal, the attempt is queued in the same run and a fresh attempt starts after the window expires. Earlier output folders and repository-worktree lease records remain intact. With no Retry-After or reset metadata, the configured default is 60 seconds.
 
 For finite jail jobs, the internal `jail-runner.py` runs the fixed launcher command and writes an attempt-bound exit record on the host after it returns. This survives disappearance of Herdr's live agent classification. It is not a general shell runner. A missing or mismatched exit record establishes no completion. Created panes/workspaces remain available for inspection.
+
+## Ticket receipt comments
+
+Set a job's `ticket_id` to the positive numeric Vikunja task ID to authorize the
+coordinator to post a receipt comment on that ticket. The binding is part of the
+pinned job request. Set `VIKUNJA_URL` to the HTTPS instance URL,
+`VIKUNJA_PROJECT_ID` to the coordinator's Vikunja project, and
+`ORCHESTRATOR_VIKUNJA_ENV_FILE` to an absolute path to a private,
+coordinator-owned Vikunja env file, such as the existing
+`~/.config/vikunja-mcp/env` resolved by the shell. The file supplies
+`VIKUNJA_TOKEN` with task read and task-comment read and create access. The
+coordinator reads the token into its HTTP client without exporting it to worker
+processes. It verifies the exact ticket belongs to the configured project
+before reading or writing its comments.
+
+After the receipt and listed artifacts are verified and copied, the coordinator
+posts the receipt outcome, worker-reported candidate and check results, and
+outstanding work. Only receipt-listed, assignment-matching `result.json` records
+supply candidate and check fields. Receipt-only jobs still report their outcome
+and outstanding work. The comment omits artifact contents and check evidence,
+bounds text, and redacts known credential patterns. Collection and coordinator
+acceptance are independent of comment delivery.
+
+The attempt's journal lives under `ticket-comments/` in the run directory.
+Retain it with the run. CLI JSON reports delivery under each bound job's
+`ticket_comment` field. A positive-budget resume or status can retry pending
+delivery after an explicit rejection or an unavailable tracker. If a send may
+have reached the tracker, the coordinator only looks for its unique marker.
+An absent marker leaves delivery uncertain and requires manual reconciliation.
+A new worker attempt has a new marker, even on the same ticket. Preview and
+zero-budget status perform no tracker calls.
 
 ## Worker receipt
 
