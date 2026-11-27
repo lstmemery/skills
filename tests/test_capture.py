@@ -164,6 +164,187 @@ class CaptureTests(unittest.TestCase):
         self.assertIn('pipe', manifest['untracked'])
         self.assertEqual(self.invoke('verify', '--capture', out)[0], 0)
 
+    def test_committed_links_use_the_independent_blob_from_each_side(self):
+        nested = self.repo / 'nested'
+        nested.mkdir()
+        link = nested / 'link'
+        link.symlink_to('.././file.txt')
+        self.commit('add link')
+        base = self.git('rev-parse', 'HEAD').strip()
+        (self.repo / 'file.txt').write_text('committed target\n')
+        link.unlink()
+        link.symlink_to('..//file.txt')
+        self.commit('update target and link')
+        outside = self.root / 'outside'
+        outside.write_text('uncaptured filesystem content\n')
+        link.unlink()
+        link.symlink_to(outside)
+        (self.repo / 'file.txt').unlink()
+        (self.repo / 'file.txt').symlink_to(outside)
+
+        out, captured = self.capture('since', base, env={CAPTURE.SECRETS_SCANNER_ENV: 'stdlib-only'})
+
+        self.assertEqual(captured['coverage'], 'complete')
+        manifest = json.loads((out / 'manifest.json').read_text())
+        self.assertTrue(captured['worktree_notice'])
+        shutil.rmtree(self.repo)
+        self.assertEqual(self.invoke('verify', '--capture', out)[0], 0)
+        for side, link_text, target_text in (('before', '.././file.txt', 'first\n'),
+                                             ('after', '..//file.txt', 'committed target\n')):
+            with self.subTest(side=side):
+                entry = manifest[side]['nested/link']
+                target = manifest[side]['file.txt']
+                self.assertEqual(entry['resolved_target'], {'path': 'file.txt', 'sha256': target['sha256']})
+                self.assertNotIn('gap', entry)
+                self.assertEqual((out / 'blobs' / entry['sha256']).read_text(), link_text)
+                code, read = self.invoke('read', '--capture', out, '--side', side, '--path', 'nested/link')
+                self.assertEqual((code, read['text']), (0, link_text))
+                code, read = self.invoke('read', '--capture', out, '--side', side, '--path', 'file.txt')
+                self.assertEqual((code, read['text']), (0, target_text))
+
+    def test_wip_tracked_links_use_working_text_and_keep_untracked_links_as_gaps(self):
+        link = self.repo / 'staged-link'
+        link.symlink_to('file.txt')
+        self.git('add', 'staged-link')
+        link.unlink()
+        link.symlink_to('working.txt')
+        (self.repo / 'working.txt').write_text('captured WIP target\n')
+        (self.repo / 'untracked-link').symlink_to('working.txt')
+
+        out, captured = self.capture(env={CAPTURE.SECRETS_SCANNER_ENV: 'stdlib-only'})
+
+        manifest = json.loads((out / 'manifest.json').read_text())
+        working = manifest['after']
+        self.assertNotIn('staged-link', manifest['untracked'])
+        self.assertNotIn('staged-link', manifest['before'])
+        self.assertIn('working.txt', manifest['untracked'])
+        self.assertEqual(working['staged-link']['resolved_target'],
+                         {'path': 'working.txt', 'sha256': working['working.txt']['sha256']})
+        self.assertEqual((out / 'blobs' / working['staged-link']['sha256']).read_text(), 'working.txt')
+        self.assertEqual(captured['coverage'], 'incomplete')
+        self.assertEqual([row['path'] for row in captured['gaps']], ['untracked-link'])
+        code, current = self.invoke('check', '--capture', out)
+        self.assertEqual((code, current['outcome']), (0, 'current'))
+        (self.repo / 'working.txt').write_text('changed WIP target\n')
+        self.assertEqual(self.invoke('check', '--capture', out)[0], 3)
+        self.assertEqual(self.invoke('verify', '--capture', out)[0], 0)
+
+    def test_links_without_a_direct_regular_blob_on_the_same_side_remain_gaps(self):
+        (self.repo / 'large').write_bytes(b'x' * (CAPTURE.MAX_FILE + 1))
+        (self.repo / 'directory').mkdir()
+        (self.repo / 'directory' / 'file').write_text('tracked nested file\n')
+        self.commit('add target examples')
+        base = self.git('rev-parse', 'HEAD').strip()
+        (self.repo / 'context.txt').unlink()
+        outside = self.root / 'outside'
+        outside.write_text('external contents\n')
+        links = {
+            'absolute': str(outside),
+            'absolute-local': str(self.repo / 'file.txt'),
+            'escaping': '../repo/file.txt',
+            'missing': 'missing.txt',
+            'other-side': 'context.txt',
+            'oversized': 'large',
+            'dir-link': 'directory',
+            'dir-ancestor': 'dir-link/file',
+            'chain': 'direct',
+            'cycle-a': 'cycle-b',
+            'cycle-b': 'cycle-a',
+            'self-cycle': 'self-cycle',
+            'missing-then-parent': 'missing-dir/../file.txt',
+            'symlink-then-parent': 'dir-link/../file.txt',
+            'regular-then-parent': 'file.txt/../file.txt',
+            'trailing-slash': 'file.txt/',
+        }
+        for name, target in links.items():
+            (self.repo / name).symlink_to(target)
+        (self.repo / 'direct').symlink_to('directory/../file.txt')
+        self.commit('add link examples')
+
+        out, captured = self.capture('since', base, env={CAPTURE.SECRETS_SCANNER_ENV: 'stdlib-only'})
+
+        self.assertEqual(captured['coverage'], 'incomplete')
+        manifest = json.loads((out / 'manifest.json').read_text())
+        self.assertEqual({row['path'] for row in captured['gaps']}, set(links))
+        for name in links:
+            self.assertIn('gap', manifest['after'][name])
+            self.assertNotIn('resolved_target', manifest['after'][name])
+        self.assertIn('resolved_target', manifest['after']['direct'])
+        self.assertNotIn(b'external contents\n', [blob.read_bytes() for blob in (out / 'blobs').iterdir()])
+        self.assertEqual(self.invoke('verify', '--capture', out)[0], 0)
+
+    def test_symlink_target_evidence_is_checked_even_if_the_manifest_is_resealed(self):
+        (self.repo / 'link').symlink_to('file.txt')
+        (self.repo / 'file.txt').write_text('after target\n')
+        self.commit('add link and change target')
+        out, _ = self.capture('since', self.initial, env={CAPTURE.SECRETS_SCANNER_ENV: 'stdlib-only'})
+        original = (out / 'manifest.json').read_text()
+        manifest = json.loads(original)
+        entry = manifest['after']['link']
+        target = manifest['after']['file.txt']
+        for sha in (entry['sha256'], target['sha256']):
+            with self.subTest(blob=sha):
+                blob = out / 'blobs' / sha
+                data = blob.read_bytes()
+                blob.write_bytes(b'inconsistent blob')
+                self.assertEqual(self.invoke('verify', '--capture', out)[0], 4)
+                blob.write_bytes(data)
+
+        for mutation in ('target-path', 'other-side-digest', 'missing-target-entry', 'target-mode',
+                         'different-link-text', 'deleted-evidence', 'hidden-gap'):
+            with self.subTest(mutation=mutation):
+                manifest = json.loads(original)
+                entry = manifest['after']['link']
+                if mutation == 'target-path':
+                    entry['resolved_target']['path'] = 'context.txt'
+                    entry['resolved_target']['sha256'] = manifest['after']['context.txt']['sha256']
+                elif mutation == 'other-side-digest':
+                    entry['resolved_target']['sha256'] = manifest['before']['file.txt']['sha256']
+                elif mutation == 'missing-target-entry':
+                    del manifest['after']['file.txt']
+                elif mutation == 'target-mode':
+                    manifest['after']['file.txt'].update(mode='120000', gap='unresolved')
+                elif mutation == 'different-link-text':
+                    data = b'context.txt'
+                    entry['sha256'] = hashlib.sha256(data).hexdigest()
+                    (out / 'blobs' / entry['sha256']).write_bytes(data)
+                else:
+                    del entry['resolved_target']
+                    if mutation == 'hidden-gap':
+                        entry['gap'] = 'unresolved'
+                self.reseal_capture(out, manifest)
+                for command in ('verify', 'read', 'check'):
+                    args = ['--path', 'link'] if command == 'read' else []
+                    code, result = self.invoke(command, '--capture', out, *args)
+                    self.assertEqual((code, result['outcome']), (4, 'corrupt'))
+
+    def test_legacy_v1_gap_only_link_still_verifies_and_reads(self):
+        (self.repo / 'link').symlink_to('file.txt')
+        self.commit('add link')
+        out, _ = self.capture('since', self.initial, env={CAPTURE.SECRETS_SCANNER_ENV: 'stdlib-only'})
+        manifest = json.loads((out / 'manifest.json').read_text())
+        entry = manifest['after']['link']
+        del entry['resolved_target']
+        entry['gap'] = 'symlink target recorded; target not followed'
+        manifest['gaps'] = [{'path': 'link', 'side': 'after', 'reason': entry['gap']}]
+        manifest['coverage'] = 'incomplete'
+        self.reseal_capture(out, manifest)
+
+        code, verified = self.invoke('verify', '--capture', out)
+        self.assertEqual((code, verified['coverage']), (0, 'incomplete'))
+        code, read = self.invoke('read', '--capture', out, '--path', 'link')
+        self.assertEqual((code, read['text']), (0, 'file.txt'))
+        self.assertEqual(self.invoke('check', '--capture', out)[0], 3)
+
+    @staticmethod
+    def reseal_capture(out, manifest):
+        core = {key: value for key, value in manifest.items()
+                if key not in ('capture_id', 'commands', 'worktree_notice')}
+        payload = json.dumps(core, sort_keys=True, ensure_ascii=True, separators=(',', ':')).encode()
+        manifest['capture_id'] = hashlib.sha256(payload).hexdigest()
+        (out / 'manifest.json').write_text(json.dumps(manifest))
+        (out / 'COMPLETE').write_text(manifest['capture_id'] + '\n')
+
     def test_rename_and_delete_preserve_both_sides(self):
         self.git('mv', 'file.txt', 'renamed.txt')
         (self.repo / 'context.txt').unlink()

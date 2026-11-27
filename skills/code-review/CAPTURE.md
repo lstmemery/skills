@@ -42,11 +42,21 @@ provide each only its relevant authority references from the manifest. Additiona
 live-checkout reads do not inherit the capture's version guarantee. If needed
 context is absent, report that gap or prepare a new capture with it included.
 
-Missing authority files, symlinks, binary files, submodules, oversized files, and
-unreadable content remain explicit gaps when in the changed scope. Symlink targets
-are recorded without following them. Binary bytes may be retained but still
-need a suitable reviewer. Unchanged context can also have individual gaps: a
-reviewer who needs such an entry must report the limitation. A directory walk
+A Git symlink keeps its captured link text. When that text points directly to an
+in-tree regular file with its own captured blob on the same side, the link
+entry also records `resolved_target` with the target's `path` and `sha256`.
+`read` returns the link text at the symlink path. Use the target path on the
+same side to read its captured content. Verification checks the link text and
+the independent target digest using the saved capture. Committed sides use Git
+blobs. The WIP side uses the captured working state for paths tracked in HEAD or
+the index. Absolute paths, traversal outside the tree, links through other
+symlinks, missing or uncaptured targets, untracked WIP symlinks, and authority
+symlinks remain gaps.
+
+Missing authority files, unresolved symlinks, binary files, submodules,
+oversized files, and unreadable content remain explicit gaps when in the changed
+scope. Binary bytes may be retained but still need a suitable reviewer.
+Reviewers must report gaps in unchanged context they rely on. A directory walk
 also finds Git-untracked special files (FIFOs, sockets, devices) that Git's own
 untracked-file listing omits; their content is not captured, but their path is
 recorded as a visible gap rather than silently dropped.
@@ -112,6 +122,8 @@ review, but require a fresh review before claiming the new checkout was reviewed
 A committed review with dirty WIP explicitly flags that uncommitted checkout
 content lies outside its reviewed version. Scope changes require a new capture;
 never edit the existing manifest to turn partial coverage into complete coverage.
+Older captures with gap-only symlink entries remain verifiable. The freshness
+check may report drift when a new capture can resolve one of those entries.
 
 Exit 0 means capture/preview/read/verification succeeded; exit 2 means invalid
 input, an unrecognized or malformed manifest, or a Git failure; exit 3 means
