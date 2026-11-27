@@ -296,10 +296,10 @@ def result_schema_markdown():
 
 
 def validate_result(path, identity, repository_changes=False):
-    _validate_result_record(_read_json(path, "result.json"), identity, repository_changes)
+    validate_result_record(_read_json(path, "result.json"), identity, repository_changes)
 
 
-def _validate_result_record(record, identity, repository_changes=False):
+def validate_result_record(record, identity, repository_changes=False):
     record = records.fields(
         record,
         RESULT_REQUIRED_FIELDS,
@@ -405,7 +405,7 @@ def normalize_result(source, output, identity, repository_changes=False):
                         "action": "wrapped bare-string check as not_run",
                     })
 
-    _validate_result_record(record, identity, repository_changes)
+    validate_result_record(record, identity, repository_changes)
     try:
         records.atomic_bytes(output, records.encoded(record) + b"\n")
     except OSError as error:

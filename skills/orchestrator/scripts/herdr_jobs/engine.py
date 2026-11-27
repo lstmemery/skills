@@ -27,12 +27,13 @@ from .store import CoordinatorCheckpointStore
 from .review_jobs import pin_candidate, render_brief, waiting_reason
 from .worktrees import release_local_lease, status_local_lease
 from .worker_brief import is_structured_brief, job_brief_errors
+from .ticket_comments import TicketComments
 
 
 PHASES = {"pending", "split", "moved", "retry_ready", "ready", "submitted", "failed"}
 WORKER_DISPOSITIONS = {"completed", "blocked", "failed", "cancelled"}
 class Engine:
-    def __init__(self, root, transport, deadline, admission_store=None):
+    def __init__(self, root, transport, deadline, admission_store=None, *, ticket_tracker=None):
         self.root = Path(root).absolute()
         self.path = self.root / "state.json"
         self.transport = transport
@@ -47,6 +48,7 @@ class Engine:
         self.coordinator_grades = {}
         self.telemetry_grade_tampering = set()
         self.defer_quota_recovery = False
+        self.ticket_comments = TicketComments(self.root, deadline, ticket_tracker)
 
     def admission_config(self):
         return self.state["request"]["policy"].get("provider_admission", {
@@ -1161,6 +1163,8 @@ class Engine:
             job["collection_error"] = None
         except (JobError, OSError, UnicodeError) as error:
             job["collection_error"] = str(error)
+            return
+        self.ticket_comments.deliver(expected[0], job, receipt=receipt, payloads=payloads)
 
     def fail_untrusted_start(self, job, issue):
         job.update(phase="failed", settled=True, pending_effect=None,
@@ -1593,6 +1597,7 @@ class Engine:
                     and job["spec"]["route"]["runtime"] == "codex")
 
     def observe(self, job):
+        self.ticket_comments.deliver(self.state["request"]["request_id"], job)
         self.remember_verified_working_activity(job, job["observed"])
         if job.get("issue_code") == "coordinator_cancelled":
             return
@@ -1921,7 +1926,9 @@ class Engine:
                             if job.get("repository_worktree_release") is not None else {}),
                          "worker_disposition": job.get("worker_disposition"),
                          "admission_wait": job.get("admission_wait"),
-                         "collection": job["collection"], "collection_error": job["collection_error"]})
+                         "collection": job["collection"], "collection_error": job["collection_error"],
+                         **({"ticket_comment": self.ticket_comments.status(
+                             self.state["request"]["request_id"], job)} if "ticket_id" in job["spec"] else {})})
         all_collected = all(job["collection"] is not None and job["collection_error"] is None for job in jobs)
         unresolved = any(job["pending_effect"] is not None for job in jobs)
         partial = any(job["phase"] == "failed" or job["issue"] or (job["settled"] and job["collection_error"])

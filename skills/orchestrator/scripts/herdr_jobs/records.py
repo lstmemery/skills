@@ -652,7 +652,7 @@ JOB_OPTIONAL_FIELDS = (
     "tracker_writes", "pi_lane", "local_lane", "independent_validator", "local_lane_scope",
     "prompt_transport", "dependencies", "mutation_targets", "remote_authority",
     "review_of", "review_kind", "prior_head", "routing_assessment",
-    "candidate_branch", "structured_brief")
+    "candidate_branch", "structured_brief", "ticket_id")
 
 
 def job_path_scope(job, job_id, base):
@@ -745,6 +745,8 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
         fields(job, JOB_REQUIRED_FIELDS, JOB_OPTIONAL_FIELDS, "job")
         job_id = identifier(job["job_id"], "job_id")
         validate_writer_intent(job, job_id)
+        if "ticket_id" in job:
+            integer(job["ticket_id"], f"{job_id}.ticket_id", 1, 2**63 - 1)
         brief_contract_record(job)
         if job_id in seen:
             invalid(f"duplicate job_id: {job_id}")

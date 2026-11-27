@@ -10,8 +10,9 @@ from typing import Protocol
 
 from capture_common import (
     Failure, MAX_FILE, MAX_FILES, MAX_TOTAL, VERSION,
-    bounded_file, digest, encoded, invalid, is_text,
+    bounded_file, digest, encoded, invalid, is_text, scope_gaps,
 )
+from capture_links import SYMLINK_GAP, SYMLINK_MODE, record_link_targets
 
 
 @dataclass(frozen=True)
@@ -88,7 +89,7 @@ class Git:
                 if metadata.split()[2] != b'0':
                     raise Failure('unsupported', 'Resolve unmerged index entries before WIP capture')
                 names.add(os.fsdecode(name))
-            untracked = untracked_paths(repo, git, set(after))
+            untracked = untracked_paths(repo, git, names)
             names.update(untracked)
             if len(names) > MAX_FILES:
                 raise Failure('unsupported', 'WIP exceeds file count bound')
@@ -100,6 +101,8 @@ class Git:
             after = working
         changed = [name for name in sorted(set(before) | set(after))
                    if content_identity(before.get(name)) != content_identity(after.get(name))]
+        record_link_targets(before, collector.blobs)
+        record_link_targets(after, collector.blobs, untracked)
         # Index-only changes can be meaningful even when the net working tree equals HEAD.
         diff_args = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--full-index', '--no-color']
         if mode == 'wip':
@@ -109,14 +112,8 @@ class Git:
         if len(diff) > MAX_TOTAL:
             raise Failure('unsupported', 'Diff exceeds capture bound')
         history = git.call('log', '--format=%H %s', f'{base_oid}..{head}', '--') if mode != 'wip' else b''
-        gaps = []
-        for name in sorted(set(changed) | set(untracked)):
-            for side, entries in [('before', before), ('after', after)]:
-                entry = entries.get(name)
-                if entry and 'gap' in entry:
-                    gaps.append({'path': name, 'side': side, 'reason': entry['gap']})
         authority = authority_records(authorities, collector)
-        gaps.extend({'path': row['path'], 'side': 'authority', 'reason': row['gap']} for row in authority if 'gap' in row)
+        gaps = scope_gaps(before, after, changed, untracked, authority)
         manifest = {'version': VERSION, 'repo': str(repo), 'mode': mode, 'requested_base': base,
                     'head': head, 'base': base_oid, 'effective_base': effective,
                     'before': before, 'after': after, 'untracked': sorted(untracked),
@@ -182,8 +179,8 @@ def tree(git, oid, collector):
             continue
         data = git.call('cat-file', 'blob', object_id)
         entry = collector.entry(mode, data, object_id=object_id)
-        if mode == '120000':
-            entry['gap'] = 'symlink target recorded; target not followed'
+        if mode == SYMLINK_MODE:
+            entry['gap'] = SYMLINK_GAP
         elif not entry['text']:
             entry['gap'] = 'binary content captured; requires a suitable reviewer'
         entries[name] = entry
@@ -207,7 +204,7 @@ def work_entry(repo, name, collector, previous=None):
         path = path_inside(repo, name)
         info = path.lstat()
         if stat.S_ISLNK(info.st_mode):
-            return collector.entry('120000', os.fsencode(os.readlink(path)), gap='symlink target recorded; target not followed')
+            return collector.entry(SYMLINK_MODE, os.fsencode(os.readlink(path)), gap=SYMLINK_GAP)
         if stat.S_ISDIR(info.st_mode):
             return collector.entry('160000' if previous and previous['mode'] == '160000' else 'directory',
                                    gap='directory/submodule contents not captured')

@@ -52,3 +52,15 @@ def is_text(data):
         return True
     except UnicodeDecodeError:
         return False
+
+
+def scope_gaps(before, after, changed, untracked, authorities):
+    gaps = []
+    for name in sorted(set(changed) | set(untracked)):
+        for side, entries in (('before', before), ('after', after)):
+            entry = entries.get(name)
+            if entry and 'gap' in entry:
+                gaps.append({'path': name, 'side': side, 'reason': entry['gap']})
+    gaps.extend({'path': row['path'], 'side': 'authority', 'reason': row['gap']}
+                for row in authorities if 'gap' in row)
+    return gaps

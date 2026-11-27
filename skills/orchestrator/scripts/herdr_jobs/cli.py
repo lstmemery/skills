@@ -16,6 +16,7 @@ from .records import JobError, digest, effort_arguments, encoded, load_json, pre
 from .transport import BudgetExpired, Deadline
 from .launch_transport import LaunchTransport
 from .preflight_holds import record_hold
+from .ticket_comments import VikunjaTracker
 
 
 ENTRYPOINT = str(Path(__file__).resolve().parents[1] / "herdr-jobs.py")
@@ -215,7 +216,8 @@ def finish_message(finish):
     return " ".join(parts)
 
 
-def main(argv=None, transport_factory=LaunchTransport, *, backend="managed"):
+def main(argv=None, transport_factory=LaunchTransport, *, backend="managed",
+         ticket_tracker_factory=VikunjaTracker.from_environment):
     engine = None
     try:
         args = parser().parse_args(argv)
@@ -275,6 +277,7 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed"):
                         "model_route": job.get("model_route"), "cwd": job["cwd"],
                         "edit_scope_warnings": edit_scope_warnings(job),
                         "brief_contract": declared_brief_contract(job),
+                        **({"ticket_id": job["ticket_id"]} if "ticket_id" in job else {}),
                         "effects": ["create workspace/pane", "start worker", "submit task", "collect artifacts"]}
                         for job in request["jobs"]]}
             print(encoded(result).decode())
@@ -347,6 +350,8 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed"):
                 engine.bind(capabilities, cleanup_only=args.operation == "finish")
                 if args.operation == "add":
                     engine.append_jobs(request, capabilities)
+            if any("ticket_id" in job["spec"] for job in engine.state["jobs"]):
+                engine.ticket_comments.tracker = ticket_tracker_factory(os.environ, deadline)
             if args.operation == "continue":
                 continue_job(engine, args.job, args.reconciliation)
             else:
