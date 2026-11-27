@@ -36,6 +36,18 @@ Use this template for writing the PR body:
 Do not add AI co-author or attribution trailers to the PR body or associated
 commit-message suggestions.
 
+For PR creation or a body edit, write the final body to a UTF-8 draft file and
+submit it through the shared filter and gh-axi (do not submit the unfiltered
+draft directly):
+
+```sh
+/home/deadhand/agents/tools/git-hooks/submit-pr-body --body-file draft.md create --title "Title"
+/home/deadhand/agents/tools/git-hooks/submit-pr-body --body-file draft.md edit 123
+```
+
+Pass other gh-axi PR flags after `create` or `edit`. Use `--body-file -` to
+read a draft from stdin. The helper fails if filtering or submission fails.
+
 If the repository or the user provides a PR template, follow it and map these sections onto it.
 
 ## Sections
