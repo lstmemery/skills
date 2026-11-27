@@ -12,6 +12,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Mapping, MutableMapping
 
+from .codex_model import codex_model_pin, ready_for_prompt
+
 
 PHASES = frozenset({"pending", "split", "moved", "retry_ready", "ready", "submitted", "failed"})
 TERMINAL_STATES = frozenset({"idle", "done", "exited"})
@@ -230,7 +232,8 @@ class JobLifecycle:
             reconciled = self._reconcile_pending(state, observation)
             if reconciled is not None:
                 return reconciled
-            _set_issue(state, "effect delivery remains unproven; it will not be replayed")
+            _set_issue(state, observation.get("launch_issue") or
+                       "effect delivery remains unproven; it will not be replayed")
             state["settled"] = False
             return Transition(state, reason="pending effect is unresolved", unknown=True)
 
@@ -256,6 +259,8 @@ class JobLifecycle:
                 return Transition(state, reason="no effect required")
 
         state["pending_effect"] = {"action": action}
+        if action == "start" and codex_model_pin(state):
+            state["pending_effect"]["codex_model_probe"] = True
         if state.get("phase") != "failed":
             _set_issue(state, None)
         return Transition(state, [_effect(state, action)], reason=f"schedule {action}")
@@ -367,6 +372,19 @@ class JobLifecycle:
             _with_history(state, {"action": "start_failed", "reason": "codex_cwd_untrusted", "issue": issue})
             return Transition(state, reason="Codex cwd trust failed at startup")
 
+        if pending == "start" and state["pending_effect"].get("codex_model_probe") is True:
+            current = startup or observation
+            if not ready_for_prompt(state, current):
+                return None
+            state.update(phase="ready", pending_effect=None, observed=dict(current))
+            _set_issue(state, None)
+            _with_history(state, {"action": "start", "reconciled": True,
+                                  "model_evidence": current["model_evidence"]})
+            return Transition(state, reason="verified Codex model probe")
+        if pending == "prompt" and receipt and observation.get("prompt_deferred") is True:
+            state.update(pending_effect=None, observed=dict(startup))
+            _set_issue(state, issue)
+            return Transition(state, reason="prompt deferred before delivery")
         if pending in ("start", "prompt", "jail") and (receipt or identity and lifecycle in OBSERVATION_STATES):
             prompt_verified = observation.get("prompt_verified") is True
             blocked = lifecycle == "blocked" or observation.get("launch_blocked") is True
@@ -456,11 +474,7 @@ class JobLifecycle:
             return "start"
         if phase == "ready":
             observation = state.get("observed")
-            if not isinstance(observation, Mapping) or observation.get("identity_verified") is not True:
-                return None
-            if observation.get("state") != "idle":
-                return None
-            return "prompt"
+            return "prompt" if isinstance(observation, Mapping) and ready_for_prompt(state, observation) else None
         return None
 
     @staticmethod

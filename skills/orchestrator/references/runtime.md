@@ -368,7 +368,11 @@ if resolved_model is not None:
 argv.append(prompt)  # The launcher substitutes a file pointer for multiline text.
 ```
 
-Construct this as an argv array; do not shell-escape or flatten the prompt. Do not follow this launch with
+For managed jobs with an explicit model pin, the launch argument carries a
+verification probe. The helper uses the current session's rollout to verify the
+exact model before a separate task submission. See [managed jobs](managed-jobs.md).
+
+Construct the prompt-bearing launch above as an argv array; do not shell-escape or flatten the prompt. Do not follow this launch with
 `herdr agent prompt`, `pane send-text`, or text keystrokes. Herdr may time out
 while waiting for an argv-started Codex session to become idle. Treat that
 timeout as an ambiguous start until `herdr agent get` confirms the owned

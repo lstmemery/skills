@@ -15,6 +15,9 @@ PACKAGE = Path(__file__).resolve().parents[1]
 HERDR_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "herdr"
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
+from herdr_jobs.admission import AdmissionStore
+from herdr_jobs.codex_model import STATUS_LINE_OVERRIDE, startup_probe
+from herdr_jobs.engine import Engine
 from herdr_jobs.records import (JobError, digest, effort_arguments, jail_context_path, load_json, prepare,
                                 protected_paths_record, save, validate_required_context)
 from herdr_jobs.transport import (Deadline, EffectUnknown, NativeTransport, RateLimited,
@@ -200,6 +203,11 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(self.adapter.preflight({"jobs": [self.spec]})["models"], {"j1": "native-id"})
         self.spec["model"] = "not-installed"
         with self.assertRaisesRegex(JobError, "exact model unavailable"):
+            self.adapter.preflight({"jobs": [self.spec]})
+
+    def test_explicit_codex_model_pin_cannot_resolve_to_another_id(self):
+        self.spec.update(model="Human label", route_decision={"pins": {"model": "Human label"}})
+        with self.assertRaisesRegex(JobError, "exact native ID"):
             self.adapter.preflight({"jobs": [self.spec]})
 
     def test_jail_export_is_required(self):
@@ -487,6 +495,216 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(start, ["herdr", "agent", "start", "c9-fixture", "--kind", "codex",
                                  "--pane", "moved:1", "--timeout", "5000", "--", "-C", str(self.root),
                                  "-m", "native-id", prompt])
+
+    def set_codex_model_pin(self):
+        model = "gpt-6.2-astra"
+        self.spec["route_decision"] = {"pins": {"model": model}}
+        self.job["resolved_model"] = model
+        return model
+
+    def codex_model_snapshot(self, session_id="12345678-abcd-1234-5678-123456789abc",
+                             model="GPT-6.2 Astra"):
+        return ("› model check output in scrollback\n"
+                "  00000000-abcd-1234-5678-123456789abc · GPT-6.2 Astra\n"
+                "• Ready\n\n"
+                "› Ask Codex to do anything\n\n"
+                f"  \x1b[36m{session_id}\x1b[0m · {model}\n  ? for shortcuts")
+
+    def write_codex_rollout(self, *, job=None, session_id="12345678-abcd-1234-5678-123456789abc",
+                            model="gpt-6.2-astra", probe=None, paginated=False, complete=True):
+        job = self.job if job is None else job
+        path = self.codex_home / "sessions/2026/11/27" / f"rollout-2026-11-27T11-00-00-{session_id}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        records = [
+            {"type": "session_meta", "payload": {"id": session_id, "cwd": str(self.root)}},
+            {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "synthetic-turn"}},
+            {"type": "turn_context", "payload": {"model": model, "turn_id": "synthetic-turn"}},
+        ]
+        message = probe or startup_probe(job)
+        user_event = {"type": "user_message", "message": message}
+        if paginated:
+            user_event = {"type": "item_completed", "thread_id": session_id, "turn_id": "synthetic-turn",
+                          "item": {"type": "UserMessage", "id": "input-id",
+                                   "content": [{"type": "text", "text": message, "text_elements": []}]}}
+        records.append({"type": "event_msg", "payload": user_event})
+        if complete:
+            records.append({"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "synthetic-turn"}})
+        path.write_text("".join(json.dumps(record) + "\n" for record in records))
+        return path
+
+    def test_pinned_codex_start_passes_only_probe_then_rechecks_before_prompt(self):
+        model = self.set_codex_model_pin()
+        self.write_codex_rollout(paginated=True)
+        snapshot = self.codex_model_snapshot(model="GPT‑6.2 Astra      ⚠ 2 · f2")
+        fake = FakeHerdr(state="done", output=snapshot, start_code=1)
+        self.adapter.raw = NativeTransport.raw.__get__(self.adapter, NativeTransport)
+        prompt = "Review the confidential synthetic task.\nSecond line."
+
+        def command_with_turn(argv, deadline):
+            if argv[:3] == ["herdr", "agent", "prompt"]:
+                fake.state = "working"
+                fake.output = "Working"
+            return fake.command(argv, deadline)
+
+        with patch("herdr_jobs.transport.command", command_with_turn):
+            startup = self.adapter.effect("start", self.job, prompt)
+            result = self.adapter.effect("prompt", self.job, prompt)
+
+        self.assertEqual(startup["observation"]["model_evidence"]["model"], model)
+        self.assertFalse(startup["observation"]["prompt_verified"])
+        self.assertEqual(result["model_evidence"], startup["observation"]["model_evidence"])
+        self.assertEqual(fake.calls[0][-5:], ["-m", model, "-c", STATUS_LINE_OVERRIDE, startup_probe(self.job)])
+        self.assertEqual([call for call in fake.calls if prompt in call],
+                         [["herdr", "agent", "prompt", "moved:1", prompt]])
+
+    def test_pinned_codex_holds_wrong_missing_and_stale_evidence(self):
+        model = self.set_codex_model_pin()
+        self.adapter.raw = NativeTransport.raw.__get__(self.adapter, NativeTransport)
+        self.job.update(phase="ready", pending_effect={"action": "prompt"},
+                        observed={"model_evidence": {"model": model, "source": "codex_rollout",
+                                                     "attempt_id": self.job["attempt_id"],
+                                                     "pane_id": self.job["pane_id"],
+                                                     "session_id": "12345678-abcd-1234-5678-123456789abc"}})
+        fake = FakeHerdr(state="done", output=self.codex_model_snapshot())
+        for scenario in ("wrong model", "missing rollout", "old probe", "other session",
+                         "switched model", "truncated footer", "wrapped footer",
+                         "stale startup context", "incomplete probe"):
+            with self.subTest(scenario=scenario):
+                rollout = self.write_codex_rollout(
+                    model="gpt-6-astra" if scenario == "wrong model" else model,
+                    probe="Reply to a previous attempt." if scenario == "old probe" else None,
+                    complete=scenario != "incomplete probe")
+                fake.output = self.codex_model_snapshot()
+                if scenario == "missing rollout":
+                    rollout.unlink()
+                elif scenario == "other session":
+                    fake.output = self.codex_model_snapshot("12345678-abcd-1234-5678-123456789abd")
+                elif scenario == "switched model":
+                    fake.output = self.codex_model_snapshot(model="GPT-6 Astra")
+                elif scenario in ("truncated footer", "wrapped footer"):
+                    shown = "GPT-6.2 Astr…" if scenario == "truncated footer" else "GPT-6.2\n  Astra"
+                    fake.output = self.codex_model_snapshot(model=shown)
+                elif scenario == "stale startup context":
+                    with rollout.open("a") as stream:
+                        stream.write(json.dumps({"type": "turn_context",
+                                                 "payload": {"turn_id": "another-turn", "model": "gpt-6-astra"}}) + "\n")
+
+                with patch("herdr_jobs.transport.command", fake.command):
+                    result = self.adapter.effect("prompt", self.job, "Task instructions")
+
+                self.assertTrue(result["prompt_deferred"])
+                self.assertIn("unverified", result["issue"])
+                self.assertFalse(any(call[:3] in (["herdr", "agent", "prompt"], ["herdr", "pane", "send-text"])
+                                     for call in fake.calls))
+
+    def test_codex_continuation_rechecks_the_model_pin(self):
+        self.set_codex_model_pin()
+        self.job["phase"] = "submitted"
+        self.write_codex_rollout()
+        self.pane_output = ("■ You've hit your usage limit.\nReset-at: 2026-12-01T20:10:00Z\n"
+                            + self.codex_model_snapshot())
+
+        self.assertEqual(self.adapter.continuation_evidence(self.job)["source"], "owned_codex_pane")
+
+        self.pane_output = self.pane_output.replace("GPT-6.2 Astra", "GPT-6 Astra")
+        with self.assertRaisesRegex(JobError, "current pane model differs"):
+            self.adapter.continuation_evidence(self.job)
+
+    def pinned_managed_engine(self):
+        task = self.root / "task.md"
+        task.write_text("Perform the substantive synthetic assignment.\n")
+        manifest = self.root / "request.json"
+        save(manifest, {"schema_version": 1, "request_id": "pinned-startup-test", "jobs": [
+            {"job_id": "j1", "name": "Pinned model fixture", "task_kind": "ordinary", "task_file": str(task),
+             "cwd": str(self.root), "output_expectation": "A fixture report.", "writes_repository": False,
+             "override": {"runtime": "codex", "model": "gpt-6.2-astra", "provider": "codex",
+                          "effort": "xhigh", "instruction": "Use the pinned model."}}]})
+        request = prepare(manifest, PACKAGE / "launch-policy.json")
+        capabilities = {"models": {"j1": "gpt-6.2-astra"}, "session_id": "fixture", "binding": self.adapter.binding}
+        run_dir = self.root / "run"
+        run_dir.mkdir()
+        engine = Engine(run_dir, self.adapter, Deadline(2), AdmissionStore(self.root / "admission"))
+        engine.initialize(request, capabilities, None)
+        return engine
+
+    def test_pinned_managed_resume_submits_only_after_current_probe_is_verified(self):
+        engine = self.pinned_managed_engine()
+        job = engine.state["jobs"][0]
+        fake = FakeHerdr(state="done", output=self.codex_model_snapshot())
+        self.adapter.binding["paths"]["agent_name"] = None
+
+        def command_with_panes(argv, deadline):
+            if argv[:3] == ["herdr", "pane", "split"]:
+                return 0, b'{"result":{"pane":{"pane_id":"old:1"}}}', b""
+            if argv[:3] == ["herdr", "pane", "move"]:
+                return 0, b'{"result":{"move_result":{"pane":{"pane_id":"moved:1"}}}}', b""
+            if argv[:3] == ["herdr", "agent", "prompt"]:
+                fake.state = "working"
+                fake.output = "Working"
+            return fake.command(argv, deadline)
+
+        self.adapter.raw = NativeTransport.raw.__get__(self.adapter, NativeTransport)
+        with patch("herdr_jobs.transport.command", command_with_panes):
+            engine.drive(wait_for_active=False)
+            self.assertEqual(job["pending_effect"]["action"], "start")
+            self.assertFalse(job["activity_seen"])
+            self.assertIn("no usable rollout", job["issue"])
+            self.assertFalse(any("Perform the substantive" in arg for call in fake.calls for arg in call))
+            self.write_codex_rollout(job=job)
+            engine.load()
+            engine.drive(wait_for_active=False)
+
+        job = engine.state["jobs"][0]
+        self.assertEqual(job["phase"], "submitted")
+        self.assertIsNone(job["pending_effect"])
+        self.assertEqual(sum(call[:3] == ["herdr", "agent", "start"] for call in fake.calls), 1)
+        prompt_calls = [call for call in fake.calls if call[:3] == ["herdr", "agent", "prompt"]]
+        self.assertEqual(len(prompt_calls), 1)
+        self.assertIn("Perform the substantive synthetic assignment", prompt_calls[0][-1])
+        self.assertEqual([item["model_evidence"]["model"] for item in job["history"] if "model_evidence" in item],
+                         ["gpt-6.2-astra", "gpt-6.2-astra"])
+        self.assertEqual(engine.result()["jobs"][0]["model_evidence"]["model"], "gpt-6.2-astra")
+
+    def test_pending_start_from_before_the_gate_keeps_legacy_delivery_semantics(self):
+        engine = self.pinned_managed_engine()
+        job = engine.state["jobs"][0]
+        job.update(phase="moved", pane_id="moved:1",
+                   pending_effect={"action": "start", "started_at": "2026-11-27T19:00:00Z"})
+        self.adapter.binding["paths"]["agent_name"] = None
+        self.agent["agent_status"] = "done"
+        engine.checkpoint()
+
+        engine.load()
+        job = engine.state["jobs"][0]
+        engine.observe(job)
+
+        self.assertEqual(job["phase"], "submitted")
+        self.assertTrue(job["settled"])
+        self.assertNotIn("model_evidence", engine.result()["jobs"][0])
+
+    def test_quota_retry_cannot_reuse_the_previous_attempt_model_probe(self):
+        engine = self.pinned_managed_engine()
+        job = engine.state["jobs"][0]
+        job.update(phase="submitted", pane_id="moved:1", rate_limit_seen=True, rate_limit_until=0)
+        prior_attempt = job["attempt_id"]
+        self.write_codex_rollout(job=job)
+        self.assertTrue(engine.retry_rate_limited_attempt(job, "done", receipt_valid=False))
+        self.assertNotEqual(job["attempt_id"], prior_attempt)
+        job.update(phase="moved", pane_id="moved:1",
+                   pending_effect={"action": "start", "codex_model_probe": True})
+        self.adapter.binding["paths"]["agent_name"] = None
+        self.agent["agent_status"] = "done"
+        self.pane_output = self.codex_model_snapshot()
+
+        engine.observe(job)
+
+        self.assertEqual(job["pending_effect"]["action"], "start")
+        self.assertIn("no usable rollout", job["issue"])
+        self.write_codex_rollout(job=job, session_id="12345678-abcd-1234-5678-123456789abd")
+        self.pane_output = self.codex_model_snapshot("12345678-abcd-1234-5678-123456789abd")
+        engine.observe(job)
+        self.assertIsNone(job["pending_effect"])
+        self.assertEqual(job["observed"]["model_evidence"]["attempt_id"], job["attempt_id"])
 
     def test_start_registers_the_exact_cwd_in_each_cli_config_before_launch(self):
         # Codex 0.166.0 ignores parent-path trust in git repos; Claude Code 2.1.318 honours it.

@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 
+from .codex_model import codex_model_pin, ready_for_prompt, verified_model
 from .continuation import record_continuation_working
 from .admission import AdmissionStore, backoff_delay, dispatch_lease_id, normalize_model, normalize_provider
 from .edit_scope import declared_brief_contract
@@ -653,8 +654,13 @@ class Engine:
                 if digest(settings_bytes) != profile["settings_sha256"]:
                     raise JobError("conflict", "stored pi retry settings changed after profile preparation")
             if job["pending_effect"] is not None:
-                fields(job["pending_effect"], ["action", "started_at"], label="pending effect")
-                if job["pending_effect"]["action"] not in (
+                pending = fields(job["pending_effect"], ["action", "started_at"], ["codex_model_probe"],
+                                 label="pending effect")
+                if "codex_model_probe" in pending and (
+                        pending["codex_model_probe"] is not True or pending["action"] != "start"
+                        or codex_model_pin(job) is None):
+                    raise JobError("conflict", "invalid pending Codex model probe")
+                if pending["action"] not in (
                         "split", "move", "retry_setup", "start", "prompt", "jail", "workspace_close", "continue"):
                     raise JobError("conflict", "unknown pending effect")
             for flag in ("settled", "activity_seen"):
@@ -664,11 +670,18 @@ class Engine:
                 raise JobError("conflict", "invalid stored job history")
             if job["observed"] is not None:
                 observation = fields(job["observed"], ["state", "observed_at", "identity_verified"],
-                                     ["exit_code", "prompt_verified", "launch_issue", "rate_limit"], label="observation")
+                                     ["exit_code", "prompt_verified", "launch_issue", "rate_limit", "model_evidence"],
+                                     label="observation")
                 if "prompt_verified" in observation and type(observation["prompt_verified"]) is not bool:
                     raise JobError("conflict", "stored prompt_verified must be a boolean")
                 if "launch_issue" in observation and not isinstance(observation["launch_issue"], str):
                     raise JobError("conflict", "stored launch_issue must be text")
+                if "model_evidence" in observation:
+                    evidence = fields(observation["model_evidence"],
+                                      ["model", "session_id", "attempt_id", "pane_id", "source"],
+                                      label="stored model evidence")
+                    if not verified_model(job, evidence):
+                        raise JobError("conflict", "stored model evidence differs from the pinned attempt")
                 if "rate_limit" in observation:
                     signal = fields(observation["rate_limit"], ["retry_after_seconds", "source"],
                                     label="rate_limit observation")
@@ -972,6 +985,8 @@ class Engine:
             raise JobError("invalid_input", "managed prompt exceeds 100000 UTF-8 bytes")
         Path(job["host_output"]).mkdir(parents=True, exist_ok=True, mode=0o700)
         job["pending_effect"] = {"action": action, "started_at": now()}
+        if action == "start" and codex_model_pin(job):
+            job["pending_effect"]["codex_model_probe"] = True
         job["issue"] = None
         job["issue_code"] = None
         self.checkpoint()
@@ -994,6 +1009,14 @@ class Engine:
             return False
         if result.get("start_diagnostic") is not None:
             job["start_diagnostic"] = result["start_diagnostic"]
+        observation = result.get("observation")
+        if observation is not None:
+            job["observed"] = {**observation, "observed_at": now()}
+        if action == "prompt" and result.get("prompt_deferred") is True:
+            job["pending_effect"] = None
+            job["issue"] = result["issue"]
+            self.checkpoint()
+            return False
         if action == "split":
             job["pane_id"] = result["pane_id"]
             job["phase"] = "split"
@@ -1010,8 +1033,8 @@ class Engine:
                 job["activity_seen"] = True
             elif result.get("launch_blocked") is True:
                 job["phase"] = "ready"
-                observation = result.get("observation", {"state": "blocked", "identity_verified": True})
-                job["observed"] = {**observation, "observed_at": now()}
+                if observation is None:
+                    job["observed"] = {"state": "blocked", "identity_verified": True, "observed_at": now()}
                 job["issue"] = result.get("issue", "Codex launch is blocked; inspect the owned pane")
                 if self.is_codex_pending_start(job, job["pending_effect"]) and is_untrusted_cwd_issue(job["issue"]):
                     self.fail_untrusted_start(job, job["issue"])
@@ -1023,8 +1046,12 @@ class Engine:
                                 or (action == "start" and result.get("prompt_submitted") is True))
         if prompt_was_submitted and job["telemetry"]["started_at"] is None:
             job["telemetry"]["started_at"] = job["pending_effect"]["started_at"]
-        job["history"].append({"action": action, "attempt_id": job["attempt_id"],
-                               "observed_at": now(), "pane_id": job["pane_id"]})
+        history = {"action": action, "attempt_id": job["attempt_id"],
+                   "observed_at": now(), "pane_id": job["pane_id"]}
+        model_evidence = result.get("model_evidence") or (observation or {}).get("model_evidence")
+        if model_evidence is not None:
+            history["model_evidence"] = model_evidence
+        job["history"].append(history)
         if not (action == "start" and result.get("launch_blocked") is True):
             job["pending_effect"] = None
         self.checkpoint()
@@ -1079,9 +1106,10 @@ class Engine:
                     if not job["issue"]:
                         job["issue"] = "worker startup identity is unverified; the task prompt was not sent"
                     return
-                if observation["state"] != "idle":
-                    job["issue"] = (observation.get("launch_issue") or
-                                     "worker was not idle after startup; task prompt was not sent")
+                if not ready_for_prompt(job, observation):
+                    job["issue"] = observation.get("launch_issue") or (
+                        "Codex model or readiness is unverified; task prompt was not sent" if codex_model_pin(job)
+                        else "worker was not idle after startup; task prompt was not sent")
                     return
                 action = "prompt"
             if not self.effect(job, action):
@@ -1588,7 +1616,7 @@ class Engine:
             return
         self.collect(job)
         receipt_valid = job["collection"] is not None and job["collection_error"] is None
-        if (receipt_valid and pending is None
+        if (receipt_valid and pending is None and codex_model_pin(job) is None
                 and job["phase"] in ("moved", "retry_ready", "ready")):
             job["phase"] = "submitted"
             job["history"].append({"action": "submitted", "attempt_id": job["attempt_id"],
@@ -1602,7 +1630,8 @@ class Engine:
             job["history"].append({"action": pending["action"], "attempt_id": job["attempt_id"],
                                    "reconciled_by": "matching receipt", "observed_at": now()})
         codex_start = self.is_codex_pending_start(job, pending)
-        if codex_start and job["collection"] and not job["collection_error"]:
+        model_probe = codex_start and pending.get("codex_model_probe") is True
+        if codex_start and not model_probe and job["collection"] and not job["collection_error"]:
             job["phase"] = "submitted"
             job["pending_effect"] = None
             job["activity_seen"] = True
@@ -1652,7 +1681,14 @@ class Engine:
             job["activity_seen"] = True
         pending = job["pending_effect"]
         codex_start = self.is_codex_pending_start(job, pending)
-        if codex_start and (observation.get("prompt_verified") or lifecycle == "done"):
+        model_probe = codex_start and pending.get("codex_model_probe") is True
+        if model_probe and ready_for_prompt(job, observation):
+            job["phase"] = "ready"
+            job["pending_effect"] = None
+            job["history"].append({"action": "start", "attempt_id": job["attempt_id"],
+                                   "pane_id": job["pane_id"], "observed_at": now(),
+                                   "model_evidence": observation["model_evidence"]})
+        elif codex_start and not model_probe and (observation.get("prompt_verified") or lifecycle == "done"):
             job["phase"] = "submitted"
             job["pending_effect"] = None
             job["activity_seen"] = True
@@ -1698,11 +1734,15 @@ class Engine:
             job["issue"] = "provider usage limit persisted after the single bounded recovery; coordinator review required"
             return
         if job["pending_effect"]:
-            if codex_start and lifecycle == "blocked":
+            if model_probe:
+                job["issue"] = observation.get("launch_issue") or "Codex model probe has not settled"
+            elif codex_start and lifecycle == "blocked":
                 job["issue"] = observation.get("launch_issue", "Codex startup is blocked; effect delivery remains unproven")
             else:
                 job["issue"] = "effect delivery remains unproven; it will not be replayed"
                 job["issue_code"] = "effect_delivery_unproven"
+        elif job["phase"] == "ready" and observation.get("launch_issue"):
+            job["issue"] = observation["launch_issue"]
         elif lifecycle == "blocked":
             job["issue"] = observation.get("launch_issue", "worker needs input; approval dialogs remain with the coordinator")
         elif lifecycle == "unknown":
@@ -1859,11 +1899,14 @@ class Engine:
     def result(self):
         jobs = []
         for job in self.state["jobs"]:
+            model_evidence = next((entry["model_evidence"] for entry in reversed(job["history"])
+                                   if verified_model(job, entry.get("model_evidence"))), None)
             jobs.append({"job_id": job["spec"]["job_id"], "agent_name": job["agent_name"],
                          "phase": job["phase"], "pane_id": job["pane_id"], "route": job["spec"]["route"],
                          "provider": job["provider"], "model": job["admission_model"],
                          "admission_acquired": job["admission_acquired"],
                          "attempt_id": job["attempt_id"], "resolved_model": job["resolved_model"],
+                         **({"model_evidence": model_evidence} if model_evidence is not None else {}),
                          **({"rate_limit_seen": job["rate_limit_seen"],
                              "rate_limit_recoveries": job["rate_limit_recoveries"],
                              "continuation_count": job["telemetry"]["continuation_count"]}

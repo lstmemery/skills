@@ -39,18 +39,19 @@ class PromptNotStarted(RuntimeError):
     """The submission did not produce a verified active turn."""
 
 
-def submit_and_verify(submit, observe, *, deadline, interval=0.2, sleep=time.sleep):
+def submit_and_verify(submit, observe, *, deadline, interval=0.2, sleep=time.sleep, initial=None):
     """Submit exactly once; return only after a verified Working observation.
 
     ``observe`` returns a mapping with ``state``, ``prompt_verified``, and
     optional ``launch_issue`` fields. A blocked/trust observation is terminal:
     this helper never sends input to a dialog.
     """
-    # Refuse to write into an already-blocked agent (including trust dialogs).
-    last = observe()
+    # The pinned Codex transport may supply its own freshly validated initial observation.
+    last = initial if initial is not None else observe()
     if last.get("state") == "blocked":
         raise PromptNotStarted(last.get("launch_issue") or "worker is blocked; inspect the dialog")
-    if last.get("identity_verified") is not True or last.get("state") != "idle":
+    ready_states = ("idle", "done") if initial is not None else ("idle",)
+    if last.get("identity_verified") is not True or last.get("state") not in ready_states:
         raise PromptNotStarted("owned worker is not verified and idle; inspect before submitting")
     submit()
     while deadline.remaining() > 0:

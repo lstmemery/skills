@@ -2946,8 +2946,8 @@ class JobsTest(unittest.TestCase):
         self.assertFalse(any(event["action"] == "prompt" or event["job_id"] == "job4"
                              for event in self.events()))
 
-    def test_completed_codex_start_frees_capacity_while_blocked_claude_holds_its_slot(self):
-        self.write_jobs(4, concurrency=2, model="gpt-6-luna", effort="low")
+    def test_completed_unpinned_codex_start_frees_capacity_while_blocked_claude_holds_its_slot(self):
+        self.write_jobs(4, concurrency=2)
         manifest = json.loads(self.manifest.read_text())
         for job in manifest["jobs"][1:]:
             job["override"] = {"instruction": "Use Claude.", "runtime": "claude-code",

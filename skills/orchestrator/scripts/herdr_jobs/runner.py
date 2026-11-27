@@ -12,6 +12,7 @@ from typing import Any, Callable
 import uuid
 
 from .admission import dispatch_lease_id, normalize_model, normalize_provider
+from .codex_model import codex_model_pin, ready_for_prompt
 from .lifecycle import Effect, EffectPort, EffectReceipt, EffectUnknown, JobLifecycle
 from .store import StateStore
 
@@ -194,16 +195,18 @@ def _observe(effect_port: Any, job: Mapping[str, Any]) -> Mapping[str, Any] | No
     return observe(runtime_job(job) if callable(runtime_job) else job)
 
 
-def _startup_issue(observation: Any) -> str | None:
+def _startup_issue(observation: Any, job: Mapping[str, Any]) -> str | None:
     if observation is None:
         return None
     if not isinstance(observation, Mapping) or observation.get("identity_verified") is not True:
         if isinstance(observation, Mapping) and observation.get("launch_issue"):
             return str(observation["launch_issue"])
         return "worker startup identity is unverified; the task prompt was not sent"
-    if observation.get("state") != "idle":
+    if not ready_for_prompt(job, observation):
         if observation.get("launch_issue"):
             return str(observation["launch_issue"])
+        if codex_model_pin(job):
+            return "Codex model or readiness is unverified; task prompt was not sent"
         return "worker was not idle after startup; the task prompt was not sent"
     return None
 
@@ -368,10 +371,11 @@ def run(request: Mapping[str, Any] | None = None, store: Any = None, effect_port
                         and isinstance(observation, Mapping)):
                     current_job["observed"] = {**dict(observation),
                                                "observed_at": observation.get("observed_at", current_time())}
-                if (current_job.get("phase") == "ready"
-                        and _startup_issue(current_job.get("observed")) is not None):
-                    current_job["issue"] = current_job.get("issue") or _startup_issue(current_job.get("observed"))
-                    launch_waiting.add(index)
+                if current_job.get("phase") == "ready":
+                    issue = _startup_issue(current_job.get("observed"), current_job)
+                    if issue is not None:
+                        current_job["issue"] = current_job.get("issue") or issue
+                        launch_waiting.add(index)
                 store.checkpoint(state)
                 if transition.unknown:
                     unresolved = True
@@ -389,13 +393,13 @@ def run(request: Mapping[str, Any] | None = None, store: Any = None, effect_port
                     admission_waiting.add(index)
                     continue
                 current_job = state["jobs"][index]
-                if (current_job.get("phase") == "ready"
-                        and _startup_issue(current_job.get("observed")) is not None):
-                    current_job["issue"] = (current_job.get("issue")
-                                             or _startup_issue(current_job.get("observed")))
-                    launch_waiting.add(index)
-                    store.checkpoint(state)
-                    continue
+                if current_job.get("phase") == "ready":
+                    issue = _startup_issue(current_job.get("observed"), current_job)
+                    if issue is not None:
+                        current_job["issue"] = current_job.get("issue") or issue
+                        launch_waiting.add(index)
+                        store.checkpoint(state)
+                        continue
                 if state["jobs"][index].get("settled") is not True and callable(getattr(effect_port, "observe", None)):
                     observation = _observe(effect_port, _job_snapshot(state, index))
                     observation = _normalize_rate_limit(observation, current_time, default_backoff)
@@ -406,7 +410,7 @@ def run(request: Mapping[str, Any] | None = None, store: Any = None, effect_port
                             transition = lifecycle.step(current_job, observation)
                             _set_job(state, index, transition.next_state)
                             current_job = state["jobs"][index]
-                            issue = _startup_issue(observation)
+                            issue = _startup_issue(observation, current_job)
                             if issue is not None:
                                 current_job["issue"] = (observation.get("launch_issue") or issue)
                                 launch_waiting.add(index)
@@ -448,13 +452,15 @@ def run(request: Mapping[str, Any] | None = None, store: Any = None, effect_port
             transition = lifecycle.step(current_job, receipt_observation)
             _set_job(state, index, transition.next_state)
             current_job = state["jobs"][index]
+            if effect.action == "prompt" and receipt_observation.get("prompt_deferred") is True:
+                launch_waiting.add(index)
             if effect.action == "start" and receipt_observation.get("launch_blocked") is True:
                 observation = receipt_observation.get("observation")
                 if isinstance(observation, Mapping):
                     current_job["observed"] = {**dict(observation),
                                                "observed_at": observation.get("observed_at", current_time())}
                 current_job["issue"] = (receipt_observation.get("issue")
-                                         or _startup_issue(observation))
+                                         or _startup_issue(observation, current_job))
                 if current_job.get("phase") == "ready":
                     launch_waiting.add(index)
             store.checkpoint(state)

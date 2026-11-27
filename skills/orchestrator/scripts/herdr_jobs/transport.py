@@ -25,6 +25,8 @@ from .local_lane import (check_preconditions as check_local_lane_preconditions,
                          local_lane_environment, sanitize_pane_environment)
 from .prompt import (PromptNotStarted, has_active_turn_status, pane_text_submit,
                      submit_and_verify)
+from .codex_model import (STATUS_LINE_OVERRIDE, codex_model_pin, ready_for_prompt, runtime_model_evidence,
+                          startup_probe)
 from .codex_trust import trust_cwd
 from .claude_trust import trust_cwd as trust_claude_cwd
 
@@ -445,6 +447,9 @@ class NativeTransport:
                     if effort is not None and effort not in efforts:
                         raise JobError("unavailable_capability",
                                        f"Claude model {requested} cannot preserve effort {effort}")
+                model_pin = codex_model_pin({"spec": job})
+                if model_pin and matches[0] != model_pin:
+                    raise JobError("unavailable_capability", f"Codex model pin must be an exact native ID: {model_pin}")
                 models[job["job_id"]] = matches[0]
             if (runtime == "pi" and requested_model is not None and requested_effort is not None
                     and job.get("local_lane") is not True):
@@ -539,6 +544,9 @@ class NativeTransport:
             return self.configure_pi_retry_environment(job, profile)
         codex_prompt_start = (action == "start" and spec["route"]["mode"] == "agent"
                               and spec["route"]["runtime"] == "codex")
+        model_pin = codex_model_pin(job)
+        if model_pin and action in ("start", "prompt") and model_pin != job["resolved_model"]:
+            raise JobError("conflict", "discovered Codex model differs from the requested exact ID")
         if action == "split":
             argv = [self.herdr, "pane", "split", "--current", "--direction", "right", "--cwd", spec["cwd"], "--no-focus"]
         elif action == "move":
@@ -554,7 +562,10 @@ class NativeTransport:
                 argv += effort_arguments("codex", effort)
                 if job.get("retry_override") and "provider_id" in job["retry_override"]:
                     argv += codex_retry_cli_args(job["retry_override"])
-                argv.append(codex_prompt_argument(job, prompt))
+                if model_pin:
+                    argv += ["-c", STATUS_LINE_OVERRIDE, startup_probe(job)]
+                else:
+                    argv.append(codex_prompt_argument(job, prompt))
             elif spec["route"]["runtime"] == "pi":
                 runtime_args = []
                 runtime_args += provider_arguments("pi", spec.get("provider"))
@@ -582,7 +593,8 @@ class NativeTransport:
             if prompt_transport == "pane_text":
                 argv = None
             else:
-                argv = [self.herdr, "agent", "prompt", job["agent_name"], prompt]
+                target = pane if model_pin else job["agent_name"]
+                argv = [self.herdr, "agent", "prompt", target, prompt]
         elif action == "jail":
             timeout_ms = spec.get("jail_stream_idle_timeout_ms", 300000)
             launch = ["codex-jail-agent", "--harness", "codex", "exec", "--skip-git-repo-check", "-c",
@@ -604,9 +616,8 @@ class NativeTransport:
                 self.configure_haiku_environment(job)
         if codex_prompt_start:
             trust_cwd(spec["cwd"])
-            # A prompt-bearing Codex invocation makes Herdr's startup timeout
-            # expected. Trust only a verified worker identity and live Working
-            # state from the pane before reporting the effect as delivered.
+            # Herdr can time out while Codex starts the positional prompt.
+            # For explicit pins that prompt contains only the startup probe.
             code, output, error_output = command(argv, self.deadline)
             start_diagnostic = cli_diagnostic(argv, code, output, error_output)
             job["start_diagnostic"] = start_diagnostic
@@ -616,7 +627,7 @@ class NativeTransport:
             if rate_limit is not None:
                 raise RateLimited(rate_limit)
             try:
-                observation = self.observe(job)
+                observation = self.observe(job, require_model=True) if model_pin else self.observe(job)
             except (JobError, UnicodeError, BudgetExpired) as error:
                 raise EffectUnknown("Codex startup could not be verified; inspect the owned pane before retrying",
                                     start_diagnostic=start_diagnostic) from error
@@ -624,6 +635,11 @@ class NativeTransport:
                 return {"launch_blocked": True,
                         "issue": observation.get("launch_issue", "Codex startup is blocked"),
                         "observation": observation, "start_diagnostic": start_diagnostic}
+            if model_pin:
+                if ready_for_prompt(job, observation):
+                    return {"observation": observation, "start_diagnostic": start_diagnostic}
+                reason = observation.get("launch_issue") or "Codex model probe has not settled"
+                raise EffectUnknown(reason, start_diagnostic=start_diagnostic)
             if observation.get("prompt_verified"):
                 return {"prompt_submitted": True, "start_diagnostic": start_diagnostic}
             raise EffectUnknown("Codex prompt delivery is unverified; inspect the owned pane before retrying",
@@ -643,9 +659,23 @@ class NativeTransport:
                     raise PromptNotStarted(
                         f"{Path(argv[0]).name} {argv[1]} exited {code}; inspect the owned pane")
 
+            initial = None
+            if model_pin:
+                try:
+                    initial = self.observe(job, require_model=True)
+                except (BudgetExpired, JobError, UnicodeError):
+                    initial = {"state": "unknown", "identity_verified": False,
+                               "launch_issue": "Codex model could not be reverified before submitting the task"}
+                if not ready_for_prompt(job, initial):
+                    return {"prompt_deferred": True, "observation": initial,
+                            "issue": initial.get("launch_issue") or "Codex is not ready for the task prompt"}
             try:
-                submit_and_verify(submit_prompt, lambda: self.observe(job), deadline=self.deadline)
-                return {"prompt_submitted": True}
+                submit_and_verify(submit_prompt, lambda: self.observe(job), deadline=self.deadline,
+                                  initial=initial)
+                result = {"prompt_submitted": True}
+                if initial is not None:
+                    result["model_evidence"] = initial["model_evidence"]
+                return result
             except RateLimited:
                 raise
             except (PromptNotStarted, BudgetExpired, JobError, UnicodeError) as error:
@@ -745,7 +775,7 @@ class NativeTransport:
             raise EffectUnknown("Pi retry environment could not be verified; inspect the owned pane") from error
         raise EffectUnknown("Pi retry environment did not persist in the owned pane; inspect before retrying")
 
-    def observe(self, job):
+    def observe(self, job, *, require_model=False):
         if job["spec"]["route"]["mode"] == "jail" and Path(job["exit_record"]).exists():
             record = fields(load_json(job["exit_record"]), ["schema_version", "job_id", "attempt_id", "exit_code", "exited_at"], label="launcher exit")
             version(record["schema_version"])
@@ -804,10 +834,25 @@ class NativeTransport:
             observation["rate_limit"] = rate_limit
         if agent_route:
             observation["prompt_verified"] = self.prompt_landed(job, state, output)
+        pin = codex_model_pin(job)
+        probing = pending and pending.get("codex_model_probe") is True
+        if pin and (require_model or probing or (job.get("phase") == "ready" and not pending)):
+            if probing:
+                observation["prompt_verified"] = False
+            if state in ("idle", "done"):
+                evidence, issue = runtime_model_evidence(job, output, self.deadline)
+                if evidence:
+                    observation["model_evidence"] = evidence
+                else:
+                    observation["launch_issue"] = issue
         return observation
 
     def continuation_evidence(self, job):
-        observation = self.observe(job)
+        pin = codex_model_pin(job)
+        observation = self.observe(job, require_model=True) if pin else self.observe(job)
+        if pin and not ready_for_prompt(job, observation):
+            raise JobError("decision_needed", observation.get("launch_issue") or
+                           "owned Codex model is unverified for continuation")
         if observation["identity_verified"] is not True or observation["state"] not in ("idle", "done"):
             raise JobError("decision_needed", "owned Codex worker must be verified and idle before continuation")
         output = self.terminal_output(self.read_terminal(
