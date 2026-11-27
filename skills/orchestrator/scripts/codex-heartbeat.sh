@@ -2,7 +2,7 @@
 # One supervision pass over every managed run listed in active-runs.txt (one run dir per line;
 # the dir holds manifest/out-*/run like d1024b-exec). Driven by codex-heartbeat.timer (systemd
 # --user, every 2 min) so it survives the coordinator session. Per run it:
-#   - resumes the helper, labels new panes "codex · <run> <job>"
+#   - resumes the helper; the launcher labels new panes
 #   - delegates classified Codex quota recovery to the journaled managed continue operation
 #     after coordinator reconciliation; ambiguous delivery is never replayed
 #   - on an idle Codex model-capacity banner sends ONE continuation after a 5 min backoff
@@ -129,8 +129,7 @@ PY_ROWS
     [ -f "out-$j/CANCELLED" ] && continue
     [ -f "out-$j/DONE" ] && { [ -f "out-$j/.woke" ] || { touch "out-$j/.woke"; wake "$j DONE"; }; continue; }
     [ "$p" = "-" ] && continue
-    active=$((active+1)); w=${p%%:*}
-    grep -qx "$w" labeled 2>/dev/null || { "$HERDR" workspace rename "$w" "codex · $name $j" >/dev/null && echo "$w" >> labeled; }
+    active=$((active+1))
     # Legacy wait/sent markers cannot prove whether old unjournaled input landed.
     if [ -f "quota-$j.until" ] || [ -f "quota-$j.until.sent" ]; then
       launches_ok=0; log "legacy quota recovery held $j $p; reconcile prior delivery"; continue

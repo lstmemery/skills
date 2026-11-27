@@ -45,6 +45,16 @@ class RateLimited(Exception):
         self.signal = signal
 
 
+def pane_label(spec):
+    """Use a bounded task name without repeating an existing harness prefix."""
+    runtime = spec["route"]["runtime"]
+    name = " ".join(spec["name"].split())
+    name = re.sub(r"^(?:codex|claude-code|claude|pi|omp|copilot|grok)\s*·\s*", "", name, flags=re.IGNORECASE)
+    if len(name) > 40:
+        name = name[:39].rstrip() + "…"
+    return f"{runtime} · {name}"
+
+
 def orchestrator_help_contract_bytes(output):
     """Return stable compact help bytes with the invocation cwd normalized."""
     try:
@@ -532,7 +542,7 @@ class NativeTransport:
         if action == "split":
             argv = [self.herdr, "pane", "split", "--current", "--direction", "right", "--cwd", spec["cwd"], "--no-focus"]
         elif action == "move":
-            argv = [self.herdr, "pane", "move", pane, "--new-workspace", "--label", job["agent_name"], "--no-focus"]
+            argv = [self.herdr, "pane", "move", pane, "--new-workspace", "--label", pane_label(spec), "--no-focus"]
         elif action == "start":
             argv = [self.herdr, "agent", "start", job["agent_name"], "--kind", spec["kind"], "--pane", pane]
             if codex_prompt_start:

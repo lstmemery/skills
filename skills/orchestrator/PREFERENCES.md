@@ -29,7 +29,7 @@ Current explicit user instructions take precedence.
 - Give absolute paths for every file/folder in reports, task cards, and decision
   docs; never relative or `~`-elided paths (Matt 2026-10-24).
 - Use a new Herdr pane and workspace for each worker, preserve user focus, and
-  label it `<harness> · <short task>` immediately; relabel on cleanup.
+  relabel on cleanup.
 - Use isolated worktrees even for small repository fixes; prefer standalone
   Treehouse. An explicitly approved existing checkout may use
   `repository_checkout` as described in [managed jobs](references/managed-jobs.md).

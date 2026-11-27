@@ -119,7 +119,7 @@ class TransportTest(unittest.TestCase):
         self.catalog = {"models": [{"id": "native-id", "displayName": "Human label"}]}
         self.pane_output = "Working"
         self.adapter.raw = self.raw
-        self.spec = {"job_id": "j1", "cwd": str(self.root), "kind": "codex", "model": None,
+        self.spec = {"job_id": "j1", "name": "fixture", "cwd": str(self.root), "kind": "codex", "model": None,
                      "writes_repository": False,
                      "route": {"mode": "agent", "runtime": "codex"}}
         self.job = {"spec": self.spec, "pane_id": "moved:1", "agent_name": "c9-fixture",
@@ -406,6 +406,22 @@ class TransportTest(unittest.TestCase):
 
         self.assertEqual(caught.exception.signal,
                          {"retry_after_seconds": 20.0, "source": "retry-after"})
+
+    def test_move_labels_each_runtime_with_a_short_task(self):
+        for runtime in ("codex", "claude-code", "pi", "omp", "copilot", "grok"):
+            with self.subTest(runtime=runtime):
+                self.spec["route"]["runtime"] = runtime
+                self.spec["name"] = "codex · " + "x" * 45
+                self.adapter.effect("move", self.job, "")
+                self.assertEqual(self.calls[-1], ["herdr", "pane", "move", "moved:1", "--new-workspace",
+                                                  "--label", f"{runtime} · " + "x" * 39 + "…", "--no-focus"])
+
+    def test_move_labels_jail_route_with_a_short_task(self):
+        self.spec["route"] = {"mode": "jail", "runtime": "codex"}
+        self.spec["name"] = "codex · Inspect fixtures"
+        self.adapter.effect("move", self.job, "")
+        self.assertEqual(self.calls[-1], ["herdr", "pane", "move", "moved:1", "--new-workspace",
+                                          "--label", "codex · Inspect fixtures", "--no-focus"])
 
     def test_pane_ids_come_from_response_and_prompt_remains_one_argument(self):
         self.assertEqual(self.adapter.effect("split", self.job, ""), {"pane_id": "old:1"})

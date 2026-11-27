@@ -189,8 +189,8 @@ For each enrolled run root, the current script:
    for `DONE` or `CANCELLED` jobs. Cancelled jobs consume no active slot and receive no pane reads,
    labels, quota/capacity continuation, or per-job DONE wake. DONE jobs queue a wake once,
    tracked by `out-<job-id>/.woke`. Other jobs with a pane are counted as active;
-   their workspaces are renamed `codex · <run-basename> <job-id>` once, tracked
-   by the run's `labeled` file.
+   the launcher labels new workspaces `<harness> · <short task>`. The heartbeat
+   does not rename them or alter existing workspace labels.
 4. Uses structured helper quota observations to invoke the journaled managed
    `continue --run-dir run --job JOB --defer-quota-recovery --wait-seconds 30 --reconciliation
    run/quota-recovery/JOB.json` operation. The coordinator must first inspect

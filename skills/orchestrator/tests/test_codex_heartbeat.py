@@ -689,7 +689,7 @@ class HeartbeatReplayTest(unittest.TestCase):
         self.assertFalse((self.run / 'quota-a.until').exists())
         self.assertFalse(any(a[1].startswith('send-') for a in self.calls('pane')))
 
-    def test_recorded_coordinator_is_split_origin_and_workspaces_are_labeled_once(self):
+    def test_recorded_coordinator_is_split_origin_and_launcher_label_is_preserved(self):
         self.env.update(HERDR_PANE_ID='stale:1', HERDR_WORKSPACE_ID='stale')
         self.replay()
         self.replay()
@@ -697,9 +697,7 @@ class HeartbeatReplayTest(unittest.TestCase):
         self.assertEqual(environment, {
             'HERDR_PANE_ID': 'coordinator:1', 'HERDR_WORKSPACE_ID': 'coordinator',
         })
-        self.assertEqual(self.calls('workspace'), [
-            ['workspace', 'rename', 'ws', 'codex · managed a'],
-        ])
+        self.assertEqual(self.calls('workspace'), [])
 
     def test_cancelled_job_skips_pane_supervision_and_done_wake_then_finishes(self):
         (self.run / 'out-a/CANCELLED').touch()
