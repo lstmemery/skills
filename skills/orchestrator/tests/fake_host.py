@@ -7,7 +7,7 @@ import tarfile
 import time
 
 from herdr_jobs.records import JobError, load_json, save
-from herdr_jobs.transport import (BudgetExpired, EffectUnknown, RateLimited,
+from herdr_jobs.transport import (AgentNotFound, BudgetExpired, EffectUnknown, RateLimited,
                                   cli_diagnostic, cli_diagnostic_message)
 
 
@@ -32,7 +32,8 @@ class FakeHost:
             raise JobError("unavailable_capability", self.fixture["preflight_error"])
         models = ({job["spec"]["job_id"]: job["resolved_model"] for job in existing["jobs"]
                    if job["resolved_model"] is not None} if existing else {})
-        models.update({job["job_id"]: job["model"] for job in request["jobs"] if job["model"]})
+        models.update({job["job_id"]: self.fixture.get("model_ids", {}).get(job["model"], job["model"])
+                       for job in request["jobs"] if job["model"]})
         return {"session_id": self.fixture.get("session_id", "fixture-session"),
                 "models": models,
                 "binding": {"jail_export": {"host_root": str(self.path.parent / "export"), "worker_root": "/worker-workspace"}}}
@@ -188,6 +189,8 @@ class FakeHost:
 
     def observe(self, job):
         self.event("observe", job)
+        if self.fixture.get("agent_not_found"):
+            raise AgentNotFound("unavailable_capability", "herdr agent get exited 1")
         if self.fixture.get("observation_error"):
             raise JobError("unavailable_capability", self.fixture["observation_error"])
         if "observation" in self.fixture:

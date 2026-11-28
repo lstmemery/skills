@@ -14,10 +14,7 @@ Current explicit user instructions take precedence.
   demonstrated failure; [model routing](references/model-routing.md) owns mechanics.
   The temporary [Pi / OpenCode Go lane](references/pi-go-lane.md) is opt-in, uses
   its own level-1–6 mapping, and is never an automatic fallback.
-- Ask Matt before any host Astra worker (`gpt-6.2-astra` or older); default to `gpt-6.2-sol` instead.
-  Jailed workers may keep astra (Matt 2026-10-24).
-- Cap Astra (`gpt-6.2-astra` and older), Sol (`gpt-6.2-sol` and older) and Claude Opus 5.5 at xhigh, inside and outside the jail;
-  pass xhigh explicitly if a route defaults higher (Matt 2026-10-12).
+- Follow the executable [admission gates](references/admission-gates.md) for Astra approval, frontier effort caps, Codex quota, and dated exceptions.
 - "Luna agents" or "luna workers" means Codex `gpt-6-luna` at max effort,
   pinned independently of the integer ladder through a complete explicit Codex
   tuple; Luna max is no longer a ladder primary. Never translate this request

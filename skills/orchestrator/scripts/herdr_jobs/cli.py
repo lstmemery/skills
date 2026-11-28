@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import sys
 
+from .admission_gates import LaunchRefused, check_assignment, launch_context, preview_token
 from .cleanup import cleanup_stale, close_workspace
 from .claude_trust import prune_trust as prune_claude_trust, trust_cwd as trust_claude_cwd
 from .codex_trust import ORCHESTRATOR_ROOT, prune_trust, trust_cwd as trust_codex_cwd
@@ -151,6 +152,21 @@ def parse_coordinator_grades(values):
     return grades
 
 
+def preview_approval(job, request_id, root):
+    # Discovery is unavailable offline, so only an exact Astra version gets a
+    # token; launch compares it with the version that discovery resolves.
+    model = job.get("model") or "default"
+    return preview_token(Engine.provider_for(job, model), model, request_id, launch_context(job, root))
+
+
+def check_new_assignments(request, capabilities, root):
+    """Refuse an unapprovable or over-cap job before it is pinned in run state."""
+    for job in request["jobs"]:
+        model = capabilities["models"].get(job["job_id"])
+        check_assignment(Engine.provider_for(job, model), model or "default",
+                         request["request_id"], launch_context(job, root))
+
+
 def preview_runtime_argv(job):
     """Expose model and effort flags for the selected runtime in preview."""
     runtime = job["route"]["runtime"]
@@ -274,6 +290,7 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed",
                         "effort": job["route_decision"]["resolved"]["effort"],
                         "route_decision": job["route_decision"],
                         "runtime_argv": preview_runtime_argv(job),
+                        "astra_approval": preview_approval(job, request["request_id"], root),
                         "model_route": job.get("model_route"), "cwd": job["cwd"],
                         "edit_scope_warnings": edit_scope_warnings(job),
                         "brief_contract": declared_brief_contract(job),
@@ -341,6 +358,8 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed",
                 engine.transport = transport
                 capabilities = transport.preflight(preflight_request, existing=engine.state,
                                                    status_only=args.operation in ("status", "finish", "continue"))
+                if args.operation == "add" or not exists:
+                    check_new_assignments(request, capabilities, root)
             except (JobError, BudgetExpired) as error:
                 record_hold(root, preflight_request, error)
                 raise
@@ -352,6 +371,8 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed",
                     engine.append_jobs(request, capabilities)
             if any("ticket_id" in job["spec"] for job in engine.state["jobs"]):
                 engine.ticket_comments.tracker = ticket_tracker_factory(os.environ, deadline)
+            if args.operation in ("run", "add"):
+                engine.report_refusals = [job["job_id"] for job in request["jobs"]]
             if args.operation == "continue":
                 continue_job(engine, args.job, args.reconciliation)
             else:
@@ -373,6 +394,9 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed",
                 result["next_action"] = {"kind": "inspect" if result["batch_state"] in ("partial", "unresolved_effect") else "resume",
                                          "argv": [sys.executable, ENTRYPOINT, "resume", "--run-dir", str(root)],
                                          "message": "Inspect per-job issues; resume reconciles without replaying ambiguous effects."}
+                if engine.held:
+                    result["next_action"]["message"] += (" Held by launch policy, see admission_wait: "
+                                                         + ", ".join(sorted(engine.held)) + ".")
         if args.defer_quota_recovery and result.get("next_action", {}).get("argv"):
             result["next_action"]["argv"].append("--defer-quota-recovery")
         if args.operation == "status" and args.summary:
@@ -385,6 +409,8 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed",
         return 4
     except JobError as error:
         output = {"schema_version": 1, "error": error.kind, "message": str(error)}
+        if isinstance(error, LaunchRefused):
+            output["refusal"] = error.refusal
         if engine is not None and engine.state is not None:
             output["checkpoint"] = engine.result()
             output["next_action"] = {"kind": "inspect", "argv": [sys.executable, ENTRYPOINT, "status", "--run-dir", str(engine.root), "--wait-seconds", "0"]}

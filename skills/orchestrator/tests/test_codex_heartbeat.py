@@ -213,6 +213,15 @@ class HeartbeatReplayTest(unittest.TestCase):
         self.assertEqual(sent[0][2], 'ws:1')
         self.assertTrue((self.run / 'capacity-a.until.sent').exists())
 
+    def test_capacity_nudge_reaches_a_running_worker_below_the_floor(self):
+        (self.root / 'pane.txt').write_text(
+            'Selected model is at capacity. Please try a different model.')
+        self.config['quota']['providers'][0]['windows'][0]['percentRemaining'] = 5
+        self.replay()
+        self.replay(RESET + 300)
+        self.assertEqual([a[1] for a in self.calls('pane') if a[1].startswith('send-')],
+                         ['send-text', 'send-keys'])
+
     def test_wrapped_capacity_banner_is_detected(self):
         (self.root / 'pane.txt').write_text(
             'Selected model is at\ncapacity. Please try a different\nmodel.')
@@ -289,6 +298,68 @@ class HeartbeatReplayTest(unittest.TestCase):
         for job in ('b', 'c'):
             (self.run / f'backlog/task-{job}.md').write_text(f'Replay task {job}\n')
         (self.run / 'out-a/DONE').touch()
+
+    def test_unapprovable_route_is_skipped_once_and_never_blocks_the_backlog(self):
+        self.backlog()
+        (self.run / 'run/state.json').write_text('{"request_id":"replay","request":{"concurrency":4}}')
+        stub = self.bin / 'herdr-jobs.py'
+        stub.write_text(STUB.replace("    op = a[0]\n", (
+            "    op = a[0]\n"
+            "    if op == 'add' and '\"job_id\": \"b\"' in open('add-b.json').read() and a[a.index('--manifest') + 1] == 'add-b.json':\n"
+            "        print(json.dumps({'error': 'decision_needed', 'refusal': c['refusal']})); sys.exit(5)\n")))
+        self.config['refusal'] = 'assignment'
+        manifests = lambda: [call[call.index('--manifest') + 1] for call in self.calls('add')]
+        self.replay()
+        self.assertEqual(manifests(), ['add-b.json', 'add-c.json'])
+        self.config['rows'].append(['c', 'ws:2'])
+        self.replay()
+        self.replay()
+        self.assertEqual(manifests(), ['add-b.json', 'add-c.json'])
+        self.assertEqual((self.run / 'heartbeat.log').read_text().count('add-refused b'), 1)
+        self.assertNotIn('approv', (self.run / 'add-b.json').read_text())
+        # A changed route is offered again; a policy hold is pinned, not refused for good.
+        self.config['refusal'] = 'policy'
+        self.config['rows'].pop()
+        # Without a held provider in the reply, later routes are still tried.
+        (self.run / 'backlog/route-b.json').write_text('{"runtime":"codex","model":"gpt-6-luna",'
+                                                       '"provider":"codex","effort":"low","instruction":"x"}')
+        self.replay()
+        self.assertEqual(manifests(), ['add-b.json', 'add-c.json'] * 2)
+        self.assertIn('add-held b', (self.run / 'heartbeat.log').read_text())
+
+    def test_one_held_job_stops_feeding_its_provider_and_no_other(self):
+        self.backlog()
+        (self.run / 'run/state.json').write_text('{"request_id":"replay","request":{"concurrency":4}}')
+        (self.run / 'ORDER').write_text('a\nb\nc\nd\ne\n')
+        for job, runtime in (('d', 'claude-code'), ('e', 'codex')):
+            (self.run / f'backlog/task-{job}.md').write_text(f'Replay task {job}\n')
+            (self.run / f'backlog/route-{job}.json').write_text(json.dumps({'runtime': runtime}))
+        hold = lambda provider, reason='policy': {'job_id': provider, 'provider': provider,
+                                                  'admission_wait': {'reason': reason}}
+        stub = self.bin / 'herdr-jobs.py'
+        stub.write_text(STUB.replace("    op = a[0]\n", (
+            "    op = a[0]\n"
+            "    if op == 'add' and a[a.index('--manifest') + 1] == 'add-b.json':\n"
+            "        print(json.dumps(c['held'])); sys.exit(5)\n")))
+        self.config['held'] = {'error': 'decision_needed', 'refusal': 'policy',
+                               'checkpoint': {'jobs': [hold('codex')]}}
+        manifests = lambda: [call[call.index('--manifest') + 1] for call in self.calls('add')]
+        self.replay()
+        self.assertEqual(manifests(), ['add-b.json', 'add-d.json'])
+        # The next beat sees the hold in the status and pins nothing more.
+        row = {'job_id': 'a', 'pane_id': 'ws:1', 'pending_effect': None, 'rate_limit_seen': False,
+               'rate_limit_recoveries': 0, 'continuation_count': 0, 'observed': None, 'settled': False,
+               'collection': None, 'collection_error': None, 'workspace_closed': False}
+        held = {**row, **hold('codex'), 'job_id': 'b', 'pane_id': None}
+        self.config['rows'] += [['b', '-'], ['d', 'ws:4']]
+        self.config['status_output'] = json.dumps({'jobs': [row, held, {**row, 'job_id': 'd', 'pane_id': 'ws:4'}]})
+        self.replay()
+        self.assertEqual(manifests(), ['add-b.json', 'add-d.json'])
+        # A job that can never be admitted does not hold its provider.
+        held['admission_wait'] = {'reason': 'assignment'}
+        self.config['status_output'] = json.dumps({'jobs': [row, held, {**row, 'job_id': 'd', 'pane_id': 'ws:4'}]})
+        self.replay()
+        self.assertEqual(manifests(), ['add-b.json', 'add-d.json', 'add-c.json', 'add-e.json'])
 
     def test_backlog_preserves_stored_concurrency_and_capacity(self):
         self.backlog()

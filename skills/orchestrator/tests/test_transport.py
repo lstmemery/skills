@@ -15,12 +15,14 @@ PACKAGE = Path(__file__).resolve().parents[1]
 HERDR_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "herdr"
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
+from support import isolate_admission_state
 from herdr_jobs.admission import AdmissionStore
+from herdr_jobs.admission_gates import launch_context, preview_token
 from herdr_jobs.codex_model import STATUS_LINE_OVERRIDE, startup_probe
 from herdr_jobs.engine import Engine
 from herdr_jobs.records import (JobError, digest, effort_arguments, jail_context_path, load_json, prepare,
                                 protected_paths_record, save, validate_required_context)
-from herdr_jobs.transport import (Deadline, EffectUnknown, NativeTransport, RateLimited,
+from herdr_jobs.transport import (AgentNotFound, Deadline, EffectUnknown, NativeTransport, RateLimited,
                                   orchestrator_help_contract_bytes)
 
 
@@ -614,14 +616,26 @@ class TransportTest(unittest.TestCase):
         task = self.root / "task.md"
         task.write_text("Perform the substantive synthetic assignment.\n")
         manifest = self.root / "request.json"
-        save(manifest, {"schema_version": 1, "request_id": "pinned-startup-test", "jobs": [
+        document = {"schema_version": 1, "request_id": "pinned-startup-test", "jobs": [
             {"job_id": "j1", "name": "Pinned model fixture", "task_kind": "ordinary", "task_file": str(task),
              "cwd": str(self.root), "output_expectation": "A fixture report.", "writes_repository": False,
              "override": {"runtime": "codex", "model": "gpt-6.2-astra", "provider": "codex",
-                          "effort": "xhigh", "instruction": "Use the pinned model."}}]})
+                          "effort": "xhigh", "instruction": "Use the pinned model."}}]}
+        save(manifest, document)
         request = prepare(manifest, PACKAGE / "launch-policy.json")
         capabilities = {"models": {"j1": "gpt-6.2-astra"}, "session_id": "fixture", "binding": self.adapter.binding}
         run_dir = self.root / "run"
+        isolate_admission_state(self, self.root / "admission")
+        # Host Astra passes the launch gate only with Matt's approval of the preview token.
+        preview = self.root / "preview-run"
+        preview.mkdir()
+        previewed = Engine(preview, self.adapter, Deadline(2), AdmissionStore(self.root / "preview-admission"))
+        previewed.initialize(request, capabilities, None)
+        job = previewed.state["jobs"][0]
+        document["jobs"][0]["astra_approval"] = preview_token(
+            job["provider"], job["admission_model"], request["request_id"], launch_context(job["spec"], run_dir))
+        save(manifest, document)
+        request = prepare(manifest, PACKAGE / "launch-policy.json")
         run_dir.mkdir()
         engine = Engine(run_dir, self.adapter, Deadline(2), AdmissionStore(self.root / "admission"))
         engine.initialize(request, capabilities, None)
@@ -1109,6 +1123,29 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(start[-5:], ["-c", "model_providers.vendor.request_max_retries=8",
                                       "-c", "model_providers.vendor.stream_max_retries=10",
                                       "Assigned work"])
+
+    def test_only_a_structured_agent_get_reply_confirms_a_missing_agent(self):
+        self.adapter.raw = NativeTransport.raw.__get__(self.adapter, NativeTransport)
+        self.adapter.binding["paths"] = {"agent_pane_id": ["pane"], "agent_kind": ["kind"],
+                                         "agent_name": ["name"], "agent_state": ["state"]}
+        missing = b'{"error":{"code":"agent_not_found","message":"none"}}'
+        replies = ((missing, b"", True), (b"", missing, True),
+                   (b'{"error":{"message":"agent not found"}}', b"agent_not_found", False),
+                   (b'{"error":{"code":"pane_not_found"}}', b"", False), (b"", b"", False),
+                   (b'{"error":"agent_not_found"}', b"", False), (b'["agent_not_found"]', b"", False))
+        for stdout, stderr, confirmed in replies:
+            def command(argv, deadline, cwd=None):
+                if argv[:3] == ["herdr", "pane", "read"]:
+                    return 0, b"$ ", b""
+                return 1, stdout, stderr
+            with self.subTest(stdout=stdout, stderr=stderr), patch("herdr_jobs.transport.command", command):
+                with self.assertRaises(JobError) as caught:
+                    self.adapter.observe(self.job)
+                self.assertIs(isinstance(caught.exception, AgentNotFound), confirmed)
+        with patch("herdr_jobs.transport.command", lambda argv, deadline: (1, missing, b"")):
+            with self.assertRaises(JobError) as caught:
+                self.adapter.raw(["herdr", "pane", "read"])
+        self.assertNotIsInstance(caught.exception, AgentNotFound)
 
     def test_failed_codex_start_retains_redacted_cli_output_when_identity_probe_fails(self):
         self.job["pending_effect"] = {"action": "start"}

@@ -56,6 +56,28 @@ except (OSError,KeyError,TypeError,ValueError,AssertionError):
 PY_SAFE
 }
 
+# Providers with a job held by launch policy. Feeding them more backlog would only
+# pin further jobs that the same reading, exception or file refuses.
+held_providers() {
+  python3 - "$1" <<'PY_HELD'
+import json,sys
+try:
+  d=json.load(open(sys.argv[1]))
+  print(*{j["provider"] for j in d.get("checkpoint",d)["jobs"]
+          if (j.get("admission_wait") or {}).get("reason") == "policy"})
+except (OSError,KeyError,TypeError,ValueError,AttributeError): pass
+PY_HELD
+}
+route_provider() {
+  python3 - "$1" <<'PY_ROUTE'
+import json,sys
+try:
+  r=json.load(open(sys.argv[1])); p=str(r.get("provider") or r.get("runtime") or "codex").strip().casefold()
+except (OSError,ValueError,AttributeError): p="codex"
+print({"openai-codex":"codex","claude-code":"claude","opencode go":"opencode-go"}.get(p,p))
+PY_ROUTE
+}
+
 [ -f "$SUP/active-runs.txt" ] || exit 0
 while IFS= read -r R || [ -n "$R" ]; do
   [ -d "$R/run" ] || continue
@@ -188,23 +210,39 @@ PY_CONTINUE
     fi
   done <<< "$rows"
   if [ "$launches_ok" -eq 1 ] && [ -f ORDER ] && ! compgen -G "quota-*.until*" >/dev/null && ! compgen -G "capacity-*.until*" >/dev/null && [ "${qleft:--1}" -gt 10 ]; then
+    held=" $(held_providers last-status.json) "
     for j in $(cat ORDER); do
       [ "$active" -ge "$CAP" ] && break
       echo "$rows" | awk '{print $1}' | grep -qx "$j" && continue
       [ -f "backlog/task-$j.md" ] || continue
+      # A route the launch policy can never admit here is skipped until it changes.
+      key=$(cat "backlog/task-$j.md" "backlog/route-$j.json" 2>/dev/null | sha256sum)
+      [ "$(cat "refused-$j" 2>/dev/null)" = "$key" ] && continue
+      case "$held" in *" $(route_provider "backlog/route-$j.json") "*) continue ;; esac
       cp "backlog/task-$j.md" "task-$j.md"; mkdir -p "out-$j"
       req=$(python3 -c 'import json;print(json.load(open("run/state.json"))["request_id"])' 2>/dev/null || echo "$name")
       python3 - "$j" "$req" <<'PY'
 import json,sys,os
 j,req=sys.argv[1],sys.argv[2]
 extra=[l.strip() for l in open(f"backlog/editable-{j}.txt")] if os.path.exists(f"backlog/editable-{j}.txt") else []
-# ladder route: backlog/route-<job>.json holds the ladder row as an explicit tuple (Matt 2026-10-25)
+# ladder route: backlog/route-<job>.json holds the ladder row as an explicit tuple (Matt 2026-10-25):
+# runtime, provider, model and effort. The helper completes a partial route from the ladder, but
+# route_provider cannot: it reads provider, else runtime, else codex. A partial route can therefore be
+# skipped while another provider is held, or be added and held although its real provider already is.
 route=json.load(open(f"backlog/route-{j}.json")) if os.path.exists(f"backlog/route-{j}.json") else {"runtime":"codex","model":"gpt-6-luna","provider":"codex","effort":"low","instruction":"Ladder level 1 default (no route file)."}
 conc=json.load(open("run/state.json"))["request"]["concurrency"]
 json.dump({"schema_version":1,"request_id":req,"concurrency":conc,"jobs":[{"job_id":j,"name":j,"task_kind":"ordinary","task_file":f"task-{j}.md","cwd":".","output_expectation":f"out-{j}/report.md and out-{j}/DONE","writes_repository":False,"editable_paths":[f"out-{j}","/home/deadhand/.local/share/orchestrator/worktrees"]+[e for e in extra if e],"override":route}]},open(f"add-{j}.json","w"))
 PY
       if ! python3 "$H" add --run-dir run --defer-quota-recovery --host-contract "$HC" --manifest "add-$j.json" --policy "$P" --wait-seconds 30 > "add-$j.out" 2>&1 ||
          ! python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and not d.get("error") and isinstance(d.get("jobs"),list) else 1)' "add-$j.out"; then
+        case "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("refusal"))' "add-$j.out" 2>/dev/null)" in
+          assignment)
+            echo "$key" > "refused-$j"; log "add-refused $j (see add-$j.out); skipped until its route or task changes"
+            wake "$j refused by launch policy; change its route, or remove it from ORDER and launch it yourself"; continue ;;
+          policy)
+            log "add-held $j (see add-$j.out); pending in the run"
+            held="$held$(held_providers "add-$j.out") "; continue ;;
+        esac
         log "add-failed $j (see add-$j.out)"; wake "adding $j failed"; break
       fi
       log "added $j"; active=$((active+1))

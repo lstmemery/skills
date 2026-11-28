@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tomllib
 
+from herdr_jobs.admission_gates import JAIL_DEFAULT_EFFORT, JAIL_DEFAULT_MODEL, check_effort
 from herdr_jobs.records import JobError, fields, identifier, load_json, now, save, text, version
 
 
@@ -22,6 +24,43 @@ def resolve_launcher(argv0, which=shutil.which):
     if not path:
         raise JobError("unavailable_capability", f"{LAUNCHER} is not on PATH")
     return path
+
+
+def config_value(raw):
+    """Read a `-c` value as Codex does: TOML, else the text without outer quotes."""
+    try:
+        value = tomllib.loads("value = " + raw)["value"]
+    except tomllib.TOMLDecodeError:
+        value = raw.strip().strip("\"'")
+    return value if isinstance(value, str) else str(value)
+
+
+def check_effort_cap(options):
+    """Cap every named effort for every named model; an unnamed one is the jail default."""
+    models, efforts = [], []
+    flags = {"-m": "model", "--model": "model", "-c": "config", "--config": "config"}
+    items = iter(options)
+    for item in items:
+        name, separator, value = item.partition("=")
+        if name in flags:
+            kind = flags[name]
+            value = value if separator else next(items, "")
+        elif item[:2] in flags and not item.startswith("--"):
+            kind, value = flags[item[:2]], item[2:]
+        else:
+            continue
+        if kind == "config":
+            key, _, value = value.partition("=")
+            kind = {"model": "model", "model_reasoning_effort": "effort"}.get(key.strip())
+            value = config_value(value)
+        if kind == "model":
+            # A blank or `default` name leaves the jail default in place.
+            name = value.strip().casefold()
+            models.append(JAIL_DEFAULT_MODEL if name in ("", "default") else name)
+        elif kind == "effort":
+            efforts.append(value)
+    for effort in efforts or [JAIL_DEFAULT_EFFORT]:
+        check_effort(models or [JAIL_DEFAULT_MODEL], effort)
 
 
 def prepare_scratch(request, cwd, task=None):
@@ -73,6 +112,7 @@ def execute(request, run_process=subprocess.run, which=shutil.which):
     text(argv[-1], "task")
     exit_path = text(request["exit_path"], "exit path", 4096)
     try:
+        check_effort_cap(argv[5:-1])
         launcher = resolve_launcher(argv[0], which)
         root, rewrite = prepare_scratch(request, cwd, argv[-1])
     except (JobError, OSError):

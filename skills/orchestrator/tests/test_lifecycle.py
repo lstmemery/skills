@@ -13,6 +13,7 @@ from herdr_jobs.engine import Engine
 from herdr_jobs.runner import CompatibilityRunner, run
 from herdr_jobs.store import StateStore
 from herdr_jobs.transport import RateLimited
+from support import isolate_admission_state
 
 
 def job(route_mode="agent", runtime="codex"):
@@ -78,7 +79,7 @@ class FakeAdmissionStore:
         self.admitted = True
         self.lease_id = None
 
-    def acquire(self, provider, model, lease_id, cap, request_id, bypass_admission=False):
+    def acquire(self, provider, model, lease_id, cap, request_id, bypass_admission=False, **policy):
         self.calls.append(("acquire", lease_id, provider, model, cap, request_id))
         self.held = self.admitted
         self.lease_id = lease_id
@@ -293,6 +294,7 @@ class LifecycleTest(unittest.TestCase):
                 return super().effect(action, current_job, prompt)
 
         with tempfile.TemporaryDirectory() as directory:
+            isolate_admission_state(self, Path(directory) / "admission")
             now = [1000.0]
             admission = AdmissionStore(state_dir=Path(directory) / "admission", clock=lambda: now[0])
             service = AdmissionService(admission)
@@ -303,6 +305,7 @@ class LifecycleTest(unittest.TestCase):
             first_request = {"request_id": "first-run", "policy": policy, "jobs": [
                 {"job_id": job_id, "task_kind": "ordinary",
                  "route": {"mode": "agent", "runtime": "codex"},
+                 "model": "codex/model-1",
                  "task": "Do the assigned task.", "output_expectation": "Complete it.",
                  "cwd": directory, "kind": "codex"}
                 for job_id in ("job-1", "job-2")
@@ -314,6 +317,7 @@ class LifecycleTest(unittest.TestCase):
             second_request = {"request_id": "second-run", "policy": policy, "jobs": [
                 {"job_id": "job-3", "task_kind": "ordinary",
                  "route": {"mode": "agent", "runtime": "codex"},
+                 "model": "codex/model-1",
                  "task": "Do the assigned task.", "output_expectation": "Complete it.",
                  "cwd": directory, "kind": "codex"}
             ]}
@@ -324,6 +328,92 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual([item["until"] for item in backoffs], [1060.0])
         self.assertEqual(transport.started, ["job-1"])
         self.assertEqual(second.state["jobs"][0]["admission_wait"]["reason"], "backoff")
+
+    def test_gate_refusal_leaves_no_pending_effect_and_applies_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            isolate_admission_state(self, Path(directory) / "admission")
+            quota = Path(directory) / "quota-fixture-bin" / "quota-axi"
+            healthy = quota.read_text()
+            admission = AdmissionStore(state_dir=Path(directory) / "admission")
+            transport = FakeNativeTransport()
+            started = []
+            effect = transport.effect
+
+            def recorded(action, current_job, prompt):
+                if action in ("split", "start"):
+                    started.append(action)
+                if action == "split":
+                    # Quota falls after the first launch effect: this job finishes launching.
+                    quota.write_text(healthy.replace("100}", "10}"))
+                return effect(action, current_job, prompt)
+
+            transport.effect = recorded
+            request = {"request_id": "gated-run", "policy": {"provider_admission": {
+                "default_provider_cap": 4, "provider_caps": {}, "default_backoff_seconds": 60}},
+                "jobs": [{"job_id": "gated", "task_kind": "ordinary",
+                          "route": {"mode": "agent", "runtime": "codex"}, "model": "codex/model-1",
+                          "task": "Do it.", "output_expectation": "Done.",
+                          "cwd": directory, "kind": "codex"}]}
+
+            def attempt():
+                return run(request, store=StateStore(Path(directory) / "run/state.json"),
+                           effect_port=NativeHerdrAdapter(transport=transport,
+                                                          admission_service=AdmissionService(admission)),
+                           max_steps=20).state["jobs"][0]
+
+            quota.write_text(healthy.replace("100}", "10}"))
+            held = attempt()
+            self.assertEqual(started, [])
+            self.assertIsNone(held["pending_effect"])
+            self.assertEqual(held["admission_wait"]["reason"], "policy")
+            self.assertIn("10%", held["admission_wait"]["detail"])
+            self.assertEqual(admission.status()["active_count"], 0)
+            quota.write_text(healthy)
+            attempt()
+            self.assertEqual(started, ["split", "start"])
+
+    def test_rate_limit_retry_passes_the_gates_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            isolate_admission_state(self, Path(directory) / "admission")
+            quota = Path(directory) / "quota-fixture-bin" / "quota-axi"
+            healthy = quota.read_text()
+            clock = [1000.0]
+            admission = AdmissionStore(state_dir=Path(directory) / "admission", clock=lambda: clock[0])
+            transport = FakeNativeTransport()
+            started = []
+            effect = transport.effect
+
+            def recorded(action, current_job, prompt):
+                if action == "start":
+                    started.append(current_job["attempt_id"])
+                    if len(started) == 1:
+                        raise RateLimited({"retry_after_seconds": 60, "source": "retry-after"})
+                return effect(action, current_job, prompt)
+
+            transport.effect = recorded
+            request = {"request_id": "retry-run", "policy": {"provider_admission": {
+                "default_provider_cap": 4, "provider_caps": {}, "default_backoff_seconds": 60}},
+                "jobs": [{"job_id": "retried", "task_kind": "ordinary",
+                          "route": {"mode": "agent", "runtime": "codex"}, "model": "codex/model-1",
+                          "task": "Do it.", "output_expectation": "Done.",
+                          "cwd": directory, "kind": "codex"}]}
+
+            def attempt():
+                return run(request, store=StateStore(Path(directory) / "run/state.json"),
+                           effect_port=NativeHerdrAdapter(transport=transport,
+                                                          admission_service=AdmissionService(admission)),
+                           clock=lambda: clock[0], max_steps=30).state["jobs"][0]
+
+            attempt()
+            quota.write_text(healthy.replace("100}", "0}"))
+            clock[0] += 61
+            held = attempt()
+            self.assertEqual((len(started), held["admission_wait"]["reason"]), (1, "policy"))
+            self.assertIsNone(held["pending_effect"])
+            self.assertEqual(admission.status()["active_count"], 0)
+            quota.write_text(healthy)
+            attempt()
+            self.assertEqual(len(set(started)), 2)
 
     def test_resolved_model_rate_limit_blocks_a_following_run_through_shared_admission(self):
         class ResolvedModelTransport(FakeNativeTransport):
@@ -348,6 +438,7 @@ class LifecycleTest(unittest.TestCase):
                 return super().effect(action, current_job, prompt)
 
         with tempfile.TemporaryDirectory() as directory:
+            isolate_admission_state(self, Path(directory) / "admission")
             now = [1000.0]
             admission = AdmissionStore(state_dir=Path(directory) / "admission", clock=lambda: now[0])
             service = AdmissionService(admission)
@@ -356,7 +447,7 @@ class LifecycleTest(unittest.TestCase):
                                                "provider_caps": {"codex": 4},
                                                "default_backoff_seconds": 60}}
 
-            def request(request_id, job_id, model=None):
+            def request(request_id, job_id, model="codex/model-1"):
                 spec = {"job_id": job_id, "task_kind": "ordinary",
                         "route": {"mode": "agent", "runtime": "codex"},
                         "task": "Complete this fake-host task.",
@@ -378,7 +469,7 @@ class LifecycleTest(unittest.TestCase):
 
         self.assertTrue(first.state["jobs"][0]["rate_limit_seen"])
         self.assertEqual(backoffs[0]["model"], "model-1")
-        self.assertEqual(transport.started, [("resolved-job-1", "default", "codex/model-1")])
+        self.assertEqual(transport.started, [("resolved-job-1", "model-1", "codex/model-1")])
         self.assertEqual(second.state["jobs"][0]["admission_wait"]["reason"], "backoff")
         self.assertFalse(second.state["jobs"][0]["settled"])
 

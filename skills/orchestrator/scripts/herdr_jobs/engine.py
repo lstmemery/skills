@@ -8,6 +8,7 @@ import uuid
 
 from .codex_model import codex_model_pin, ready_for_prompt, verified_model
 from .continuation import record_continuation_working
+from .admission_gates import LaunchRefused, QuotaProbe, launch_context
 from .admission import AdmissionStore, backoff_delay, dispatch_lease_id, normalize_model, normalize_provider
 from .edit_scope import declared_brief_contract
 from .records import (MAX_RECEIPT_ARTIFACTS, JobError, atomic_bytes, bounded_file, digest, encoded, fields,
@@ -17,7 +18,7 @@ from .records import (MAX_RECEIPT_ARTIFACTS, JobError, atomic_bytes, bounded_fil
 from .retry import prepare_pi_run_profile
 from .local_lane import local_lane_instruction
 from .security import contains_secret_material
-from .transport import BudgetExpired, EffectUnknown, RateLimited
+from .transport import AgentNotFound, BudgetExpired, EffectUnknown, RateLimited
 from .model_ladder import billing_pool
 from .lifecycle import JobLifecycle, is_untrusted_cwd_issue
 from .worker_records import (DispositionInput, WorkerIdentity, record_disposition,
@@ -32,6 +33,32 @@ from .ticket_comments import TicketComments
 
 PHASES = {"pending", "split", "moved", "retry_ready", "ready", "submitted", "failed"}
 WORKER_DISPOSITIONS = {"completed", "blocked", "failed", "cancelled"}
+LAUNCH_ACTIONS = {"split", "move", "retry_setup", "start", "prompt", "jail"}
+# Refused by launch policy, or a refused retry that only the recovery fence defers.
+HELD_WAITS = ("policy", "assignment", "deferred")
+DEFERRED_RETRY = "fresh quota recovery deferred; coordinator effect reconciliation required"
+
+
+def never_launched(job):
+    """True until the current attempt's first launch effect.
+
+    Only such an attempt is a new launch. A rate-limit retry starts a fresh
+    worker, so its attempt is new; a workspace ID may remain from the old one.
+    """
+    return (job.get("phase", "pending") == "pending" and not job.get("pane_id")
+            and (job.get("pending_effect") or {}).get("action") not in LAUNCH_ACTIONS)
+
+
+def owned_attempt(job):
+    """The job as its last attempt with a pane, when a fresh retry has none."""
+    retry = next((item for item in reversed(job["history"]) if item.get("action") == "rate_limit_retry"), None)
+    if job["pane_id"] is not None or retry is None:
+        return job
+    return {**job, "phase": "submitted", "pending_effect": None,
+            **{key: retry[key] for key in ("attempt_id", "agent_name", "pane_id", "host_output",
+                                           "worker_output", "exit_record")}}
+
+
 class Engine:
     def __init__(self, root, transport, deadline, admission_store=None, *, ticket_tracker=None):
         self.root = Path(root).absolute()
@@ -49,6 +76,10 @@ class Engine:
         self.telemetry_grade_tampering = set()
         self.defer_quota_recovery = False
         self.ticket_comments = TicketComments(self.root, deadline, ticket_tracker)
+        # Jobs refused in this call, and the ones whose refusal the caller asked about.
+        self.held = {}
+        self.report_refusals = ()
+        self.quota_probe = None
 
     def admission_config(self):
         return self.state["request"]["policy"].get("provider_admission", {
@@ -85,10 +116,16 @@ class Engine:
         return dispatch_lease_id(request_id, job_id, attempt_id, self.root)
 
     def acquire_admission(self, job, bypass_admission=False):
-        result = self.admission.acquire(job["provider"], job["admission_model"],
-                                        job["admission_lease_id"], self.provider_cap(job["provider"]),
-                                        self.state["request"]["request_id"],
-                                        bypass_admission=bypass_admission)
+        try:
+            result = self.admission.acquire(job["provider"], job["admission_model"],
+                                            job["admission_lease_id"], self.provider_cap(job["provider"]),
+                                            self.state["request"]["request_id"],
+                                            bypass_admission=bypass_admission,
+                                            launch_context=launch_context(job.get("spec", {}), self.root),
+                                            launched=not never_launched(job), quota_probe=self.quota_probe)
+        except LaunchRefused as error:
+            self.hold_launch(job, error)
+            return False
         job["admission_acquired"] = result["lease_held"]
         if not result["admitted"]:
             job["admission_wait"] = {"reason": result["reason"], "provider": result["provider"],
@@ -113,6 +150,40 @@ class Engine:
         if not result["admitted"] and result["reason"] == "backoff" and result["lease_held"]:
             self.release_admission(job)
         return result["admitted"]
+
+    def hold_launch(self, job, error):
+        """Keep a refused new job pending without a lease, like a capacity wait."""
+        if self.owned_admission_lease(job) is not None:
+            self.admission.release(job["admission_lease_id"])
+        job["admission_acquired"] = False
+        job["admission_wait"] = {"reason": error.refusal, "detail": str(error), "provider": job["provider"],
+                                 "provider_active": self.admission.status(job["provider"])["active_count"],
+                                 "cap": self.provider_cap(job["provider"]), "retry_at": None}
+        self.held[job["spec"]["job_id"]] = error
+
+    def refresh_hold(self, job):
+        """Re-evaluate the hold of a job this pass will not launch.
+
+        A hold that no longer applies is dropped, or becomes a visible wait while
+        the retry fence defers its launch. Either way it is no job issue.
+        """
+        deferred = self.fresh_quota_recovery_deferred(job)
+        wait = job["admission_wait"] or {}
+        held = wait.get("reason") in HELD_WAITS
+        if job["issue"] == DEFERRED_RETRY and (held or not deferred):
+            job["issue"] = None
+        if not held:
+            return
+        try:
+            self.admission.check_launch(job["provider"], job["admission_model"],
+                                        self.state["request"]["request_id"],
+                                        launch_context(job["spec"], self.root), self.quota_probe)
+        except LaunchRefused as error:
+            self.hold_launch(job, error)
+        else:
+            job["admission_wait"] = ({**wait, "reason": "deferred",
+                                      "detail": "fresh quota recovery deferred; a plain resume launches it"}
+                                     if deferred else None)
 
     def owned_admission_lease(self, job):
         lease = next((item for item in self.admission.status()["leases"]
@@ -139,6 +210,8 @@ class Engine:
             delay = retry_after
             source = signal.get("source") or "metadata"
         backoff = self.admission.note_rate_limit(job["provider"], job["admission_model"], delay, source)
+        if self.quota_probe is not None:
+            self.quota_probe.expire()
         job["rate_limit_seen"] = True
         job["rate_limit_until"] = backoff["retry_at"]
         job["history"].append({"action": "provider_rate_limit", "attempt_id": job["attempt_id"],
@@ -615,9 +688,11 @@ class Engine:
                 text(override["reason"], "stored worker disposition override reason", 10000)
             if job["admission_wait"] is not None:
                 wait = fields(job["admission_wait"], ["reason", "provider", "provider_active", "cap", "retry_at"],
-                              label="admission wait")
-                if wait["reason"] not in ("capacity", "backoff"):
+                              ["detail"], label="admission wait")
+                if wait["reason"] not in ("capacity", "backoff", *HELD_WAITS):
                     raise JobError("conflict", "stored admission wait reason is invalid")
+                if "detail" in wait:
+                    text(wait["detail"], "admission wait detail", 2000)
                 normalize_provider(wait["provider"])
                 integer(wait["provider_active"], "admission wait active count", 0, 1000000)
                 integer(wait["cap"], "admission wait cap", 1, 64)
@@ -1071,8 +1146,13 @@ class Engine:
 
     def launch(self, job):
         if self.fresh_quota_recovery_deferred(job):
-            job["issue"] = "fresh quota recovery deferred; coordinator effect reconciliation required"
+            self.refresh_hold(job)
+            # A held retry is already visible in its wait and blocks nothing else.
+            if (job["admission_wait"] or {}).get("reason") not in HELD_WAITS:
+                job["issue"] = DEFERRED_RETRY
             return
+        if job["issue"] == DEFERRED_RETRY:
+            job["issue"] = None
         spec = job["spec"]
         reason = waiting_reason(self.state, spec)
         if reason:
@@ -1294,20 +1374,33 @@ class Engine:
         pending = job["pending_effect"]
         if pending is not None and not (recorded and pending["action"] == "workspace_close"):
             raise JobError("decision_needed", "cannot cancel a job with an unresolved external effect")
-        never_launched = (job["phase"] == "pending" and job["pane_id"] is None
-                          and job["workspace_id"] is None and not job["history"])
+        # A held retry has no worker of its own; its previous attempt's pane may remain.
+        owner = owned_attempt(job)
+        unlaunched = (job["phase"] == "pending" and owner["pane_id"] is None
+                      and job["workspace_id"] is None)
         retirement = self.external_workspace_retirement(job) if job["workspace_closed"] else None
         workspace_absent = retirement is not None or (
-            recorded and (job["workspace_closed"] or not self.transport.workspace_is_open(job)))
-        if not never_launched and not workspace_absent:
-            if not job["pane_id"] or not job["workspace_id"]:
+            (recorded or owner is not job)
+            and (job["workspace_closed"] or (job["workspace_id"] is not None
+                                             and not self.transport.workspace_is_open(job))))
+        if not unlaunched and not workspace_absent:
+            if not owner["pane_id"] or not job["workspace_id"]:
                 raise JobError("decision_needed", "cancellation requires an owned pane and workspace")
-            observation = self.transport.observe(job)
+            # A start the provider rejected left a pane but no worker to observe.
+            rejected = owner is not job and any(
+                item.get("action") == "rate_limit_effect" and item.get("effect") == "start"
+                and item.get("attempt_id") == owner["attempt_id"] for item in job["history"])
+            try:
+                observation = self.transport.observe(owner)
+            except JobError as error:
+                if not (rejected and isinstance(error, AgentNotFound)):
+                    raise
+                observation = {"identity_verified": True, "state": "exited"}
             if (observation.get("identity_verified") is not True
                     or observation.get("state") not in ("idle", "done", "exited")):
                 raise JobError("decision_needed", "cannot cancel an active or unverified worker")
-            if not any(item.get("action") == "move" and item.get("attempt_id") == job["attempt_id"]
-                       and item.get("pane_id") == job["pane_id"] for item in job["history"]):
+            if not any(item.get("action") == "move" and item.get("attempt_id") == owner["attempt_id"]
+                       and item.get("pane_id") == owner["pane_id"] for item in job["history"]):
                 raise JobError("decision_needed", "cancellation lacks workspace ownership evidence")
         lease = self.owned_admission_lease(job)
         if lease is not None and lease.get("pending_effect") is not None:
@@ -1316,10 +1409,12 @@ class Engine:
             return
         if retirement is not None:
             inactivity_evidence = retirement["evidence"]
-        elif never_launched:
+        elif unlaunched:
             inactivity_evidence = "No worker was launched."
+        elif workspace_absent:
+            inactivity_evidence = f"Retry was not launched; owned workspace {job['workspace_id']} is absent."
         else:
-            inactivity_evidence = f"Owned worker in pane {job['pane_id']} is verified inactive."
+            inactivity_evidence = f"Owned worker in pane {owner['pane_id']} is verified inactive."
         evidence = (f"Coordinator cancelled managed job {job['spec']['job_id']} attempt {job['attempt_id']}: "
                     f"{reason}. {inactivity_evidence}")
         worker = job["spec"].get("worker_result")
@@ -1329,9 +1424,9 @@ class Engine:
                 "disposition": "cancelled", "summary": "Coordinator cancelled the job without a worker receipt.",
                 "evidence": evidence})
         job.update(phase="failed", settled=True, issue_code="coordinator_cancelled",
-                   worker_disposition="cancelled",
+                   worker_disposition="cancelled", admission_wait=None,
                    worker_disposition_override={"disposition": "cancelled", "reason": reason})
-        if never_launched:
+        if unlaunched:
             job["workspace_closed"] = True
         job["telemetry"]["ended_at"] = now()
         job["history"].append({"action": "coordinator_cancelled", "observed_at": now(),
@@ -1861,6 +1956,8 @@ class Engine:
         return route_mode == "jail" and observation.get("identity_verified") is True
 
     def drive(self, status_only=False, wait_for_active=True):
+        self.held = {}
+        self.quota_probe = QuotaProbe(self.deadline)
         try:
             self.reconcile_coordinator_checkpoint()
             self.coordinator_takeover_reconciled = True
@@ -1877,10 +1974,12 @@ class Engine:
                 if not status_only:
                     for job in self.state["jobs"]:
                         if (job["settled"] or job["workspace_closed"]
-                                or job["pending_effect"] or job["phase"] == "submitted"):
+                                or job["pending_effect"] or job["phase"] == "submitted"
+                                or job["spec"]["job_id"] in self.held):
                             continue
                         active_count = sum(self.active(item) for item in self.state["jobs"])
                         if job["phase"] == "pending" and active_count >= self.state["request"]["concurrency"]:
+                            self.refresh_hold(job)
                             continue
                         self.launch(job)
                         self.observe(job)
@@ -1893,13 +1992,22 @@ class Engine:
                     self.observe(job)
                     self.restore_active_admission(job)
                     self.checkpoint()
-                if all(job["settled"] for job in self.state["jobs"]):
+                if self.reported_refusal() is not None:
+                    break
+                if all(job["settled"] or job["spec"]["job_id"] in self.held for job in self.state["jobs"]):
                     return
                 if not wait_for_active:
                     return
                 time.sleep(min(0.1, self.deadline.remaining()))
         except BudgetExpired:
             self.checkpoint()
+        refusal = self.reported_refusal()
+        if refusal is not None:
+            raise refusal
+
+    def reported_refusal(self):
+        """The refusal of a job this call was asked to launch, never of another job."""
+        return next((self.held[job_id] for job_id in self.report_refusals if job_id in self.held), None)
 
     def result(self):
         jobs = []

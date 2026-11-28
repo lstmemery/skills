@@ -15,6 +15,7 @@ from herdr_jobs.admission import AdmissionStore
 from herdr_jobs.cleanup import cleanup_stale, close_workspace
 from herdr_jobs.records import JobError
 from finish_watch import close_herdr_workspace
+from support import isolate_admission_state
 
 
 class CleanupStaleTest(unittest.TestCase):
@@ -22,6 +23,7 @@ class CleanupStaleTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(dir=PACKAGE / "tests")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        isolate_admission_state(self, self.root / "admission")
         self.runs = self.root / "runs"
         self.run = self.runs / "fixture-run"
         self.run.mkdir(parents=True)

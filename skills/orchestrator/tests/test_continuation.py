@@ -14,6 +14,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
 from herdr_jobs.cli import main
+from herdr_jobs.codex_model import startup_probe
 from herdr_jobs.engine import Engine
 from herdr_jobs.records import digest, encoded, load_json, prepare, run_lock
 from herdr_jobs.transport import Deadline, NativeTransport
@@ -80,22 +81,27 @@ class ContinuationTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         isolate_admission_state(self, self.root / "admission")
+        self.start_run({"runtime": "codex", "instruction": "Use Codex for this fixture."})
+
+    def start_run(self, override, name="run", restored=False):
         task = self.root / "task.md"
         task.write_text("Finish the assigned fixture report.")
         manifest = self.root / "manifest.json"
         manifest.write_text(json.dumps({"schema_version": 1, "request_id": "quota-fixture", "jobs": [{
             "job_id": "j1", "name": "Fixture", "task_kind": "ordinary", "task_file": str(task),
             "cwd": str(self.root), "output_expectation": "A report.", "writes_repository": False,
-            "override": {"runtime": "codex", "instruction": "Use Codex for this fixture."}}]}))
+            "override": override}]}))
         request = prepare(manifest, PACKAGE / "launch-policy.json")
-        self.capabilities = {"session_id": "fixture-session", "models": {}, "binding": {"fixture": True}}
-        self.run = self.root / "run"
+        self.capabilities = {"session_id": "fixture-session",
+                             "models": {"j1": request["jobs"][0]["model"]},
+                             "binding": {"fixture": True}}
+        self.run = self.root / name
         with run_lock(self.run):
             engine = Engine(self.run, None, Deadline(30))
             engine.initialize(request, self.capabilities, None)
             job = engine.state["jobs"][0]
             job.update(phase="submitted", pane_id="owned:1", workspace_id="workspace:1")
-            engine.acquire_admission(job)
+            engine.acquire_admission(job, bypass_admission=restored)
             engine.checkpoint()
         self.original = load_json(self.run / "state.json")["jobs"][0]
         self.pane = PaneFixture()
@@ -173,6 +179,65 @@ class ContinuationTest(unittest.TestCase):
         self.assertEqual(intent["reconciliation"], record)
         self.assertEqual(job["rate_limit_recoveries"], 1)
         self.assertEqual(result["jobs"][0]["continuation_count"], 1)
+
+    def test_running_worker_continues_below_the_floor_and_without_quota(self):
+        quota = self.root / "quota-fixture-bin" / "quota-axi"
+        for replacement in (quota.read_text().replace("100}", "0}"), "#!/bin/sh\nexit 1\n"):
+            quota.write_text(replacement)
+            self.start_run({"runtime": "codex", "instruction": "Use Codex."},
+                           name=f"low-{len(replacement)}", restored=True)
+            code, result = self.call()
+            self.assertEqual(code, 0, result)
+
+    def test_half_launched_job_finishes_launching_below_the_floor(self):
+        quota = self.root / "quota-fixture-bin" / "quota-axi"
+        quota.write_text(quota.read_text().replace("100}", "0}"))
+        engine = Engine(self.run, None, Deadline(30))
+        engine.load()
+        job = engine.state["jobs"][0]
+        for phase, pane, workspace in (("split", "owned:1", None), ("moved", "owned:1", "workspace:1"),
+                                       ("ready", "owned:1", "workspace:1")):
+            job.update(phase=phase, pane_id=pane, workspace_id=workspace)
+            with self.subTest(phase=phase):
+                self.assertTrue(engine.acquire_admission(job))
+        # A retry is a fresh worker. Before its first launch effect a refusal frees
+        # the slot it was holding; the old attempt's effects do not exempt it.
+        job.update(phase="pending", pane_id=None,
+                   history=[{"action": action, "attempt_id": "earlier"}
+                            for action in ("split", "move", "start", "rate_limit_retry")])
+        self.assertFalse(engine.acquire_admission(job))
+        self.assertEqual(job["admission_wait"]["reason"], "policy")
+        self.assertEqual(engine.admission.status()["active_count"], 0)
+        self.assertFalse(job["admission_acquired"])
+
+    def test_rate_limit_retry_of_an_unapproved_astra_is_held(self):
+        self.start_run({"runtime": "codex", "provider": "codex", "model": "gpt-6.2-astra",
+                        "effort": "xhigh", "instruction": "Use Astra."}, name="astra", restored=True)
+        engine = Engine(self.run, None, Deadline(30))
+        engine.load()
+        job = engine.state["jobs"][0]
+        job.update(phase="pending", pane_id=None, admission_acquired=False)
+        self.assertFalse(engine.acquire_admission(job))
+        self.assertEqual(job["admission_wait"]["reason"], "assignment")
+
+    def test_running_astra_worker_without_a_token_continues(self):
+        # A worker started before activation carries no token.
+        self.start_run({"runtime": "codex", "provider": "codex", "model": "gpt-6.2-astra",
+                        "effort": "xhigh", "instruction": "Use Astra."}, name="astra", restored=True)
+        # The pinned model is still verified from the owned pane and its rollout.
+        session_id = "12345678-abcd-1234-5678-123456789abc"
+        codex_home = self.root / "codex-home"
+        rollout = codex_home / "sessions/2026/11/27" / f"rollout-2026-11-27T11-00-00-{session_id}.jsonl"
+        rollout.parent.mkdir(parents=True)
+        rollout.write_text("".join(json.dumps(record) + "\n" for record in (
+            {"type": "session_meta", "payload": {"id": session_id, "cwd": str(self.root.resolve())}},
+            {"type": "turn_context", "payload": {"model": "gpt-6.2-astra", "turn_id": "probe-turn"}},
+            {"type": "event_msg", "payload": {"type": "user_message", "message": startup_probe(self.original)}},
+            {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "probe-turn"}})))
+        self.pane.output += f" Ask Codex to do anything\n  {session_id} · GPT-6.2 Astra"
+        with patch.dict("os.environ", {"CODEX_HOME": str(codex_home)}):
+            code, result = self.call()
+        self.assertEqual(code, 0, result)
 
     def test_supervised_followup_keeps_the_recovery_fence(self):
         code, result = self.call("status", extra=["--defer-quota-recovery"])

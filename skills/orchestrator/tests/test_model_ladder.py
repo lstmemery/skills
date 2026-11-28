@@ -11,6 +11,7 @@ from unittest.mock import patch
 PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
+from support import isolate_admission_state
 from herdr_jobs.admission import AdmissionStore
 from herdr_jobs.engine import Engine, task_telemetry
 from herdr_jobs.model_ladder import load_ladder, native_arguments, provider_arguments, select
@@ -36,6 +37,7 @@ class LadderTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        isolate_admission_state(self, self.root / "admission")
         jail_exports_patch = patch("herdr_jobs.records.JAIL_CONTEXT_EXPORTS",
                                    ((self.root, "/work"),))
         jail_exports_patch.start()
@@ -192,7 +194,7 @@ class LadderTest(unittest.TestCase):
 
     def test_existing_admission_backoff_is_recorded_once_in_quota_telemetry(self):
         class ExistingBackoff:
-            def acquire(self, provider, model, lease_id, cap, request_id, bypass_admission=False):
+            def acquire(self, provider, model, lease_id, cap, request_id, bypass_admission=False, **policy):
                 return {"admitted": False, "lease_held": False, "reason": "backoff",
                         "provider": provider, "provider_active": 0, "cap": cap,
                         "retry_at": 1900000000.0}
@@ -518,9 +520,11 @@ class LadderTest(unittest.TestCase):
     def test_billing_aliases_share_caps_and_backoff_and_migrate_old_state(self):
         store = AdmissionStore(self.root / "admission", clock=lambda: 1000.0)
         self.assertTrue(store.acquire("codex", "gpt-6-luna", "first", 1)["admitted"])
-        self.assertFalse(store.acquire("openai-codex", "gpt-6-astra", "second", 1)["admitted"])
+        self.assertFalse(store.acquire("openai-codex", "gpt-6-astra", "second", 1,
+                                       launch_context={"route": {"mode": "jail"}, "effort": "xhigh"})["admitted"])
         self.assertTrue(store.acquire("opencode go", "gpt-6-luna", "third", 1)["admitted"])
-        self.assertTrue(store.acquire("claude-code", "claude-opus-5-5", "fourth", 1)["admitted"])
+        self.assertTrue(store.acquire("claude-code", "claude-opus-5-5", "fourth", 1,
+                                      launch_context={"effort": "xhigh"})["admitted"])
         store.note_rate_limit("openai-codex", "gpt-6-luna", 60, "reset")
         self.assertFalse(store.acquire("codex", "gpt-6-luna", "blocked", 4)["admitted"])
         state = json.loads(store.path.read_text())
@@ -539,11 +543,14 @@ class LadderTest(unittest.TestCase):
         store.note_rate_limit("opencode go", "opencode-go/gpt-6-luna", 10, "retry-after")
         self.assertFalse(store.acquire("opencode-go", "gpt-6-luna", "same", 4)["admitted"])
         store.note_rate_limit("openai-codex", "*", 60, "reset")
-        self.assertFalse(store.acquire("codex", "gpt-6-astra", "other", 4)["admitted"])
-        self.assertTrue(store.acquire("claude", "claude-opus-5-5", "independent", 4)["admitted"])
+        self.assertFalse(store.acquire("codex", "gpt-6-astra", "other", 4,
+                                       launch_context={"route": {"mode": "jail"}, "effort": "xhigh"})["admitted"])
+        self.assertTrue(store.acquire("claude", "claude-opus-5-5", "independent", 4,
+                                      launch_context={"effort": "xhigh"})["admitted"])
         self.assertEqual(store.status("codex", "gpt-6-astra")["backoffs"][0]["model"], "*")
         current[0] = 1060.0
-        self.assertTrue(store.acquire("codex", "gpt-6-astra", "resumed", 4)["admitted"])
+        self.assertTrue(store.acquire("codex", "gpt-6-astra", "resumed", 4,
+                                       launch_context={"route": {"mode": "jail"}, "effort": "xhigh"})["admitted"])
 
 
 if __name__ == "__main__":

@@ -10,7 +10,8 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from .admission import AdmissionStore, backoff_delay
-from .engine import Engine
+from .admission_gates import launch_context
+from .engine import Engine, never_launched
 from .model_ladder import billing_pool
 
 
@@ -18,9 +19,11 @@ class AdmissionService:
     def __init__(self, store: AdmissionStore | None = None):
         self.store = store or AdmissionStore()
 
-    def acquire(self, job: Mapping[str, Any], cap: int, request_id: str, *, bypass: bool = False,
-                pending_effect: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        options = {"bypass_admission": bypass}
+    def acquire(self, job: Mapping[str, Any], cap: int, request_id: str, *,
+                pending_effect: Mapping[str, Any] | None = None,
+                run_dir: Any = None) -> dict[str, Any]:
+        options = {"launch_context": launch_context(job.get("spec", {}), run_dir),
+                   "launched": not never_launched(job)}
         if pending_effect is not None:
             options["pending_effect"] = pending_effect
         return self.store.acquire(job["provider"], job.get("admission_model", "default"),
