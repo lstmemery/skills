@@ -44,17 +44,10 @@ DISPOSITION_FIELDS = {
 TERMINAL_DISPOSITIONS = {"completed", "blocked", "failed", "cancelled"}
 RESULT_OUTCOMES = {"ready", "partial", "blocked", "failed"}
 CHECK_STATUSES = {"passed", "failed", "not_run"}
-# A capability-gap claim is structured first: an `unresolved` item that starts with
-# "capability gap:" or "capability:". The free-text patterns are deliberately tight
-# and anchored to the worker's own environment; permission denials, protected paths,
-# decisions, conflicts, and offline notes ("no network calls were made") do not match.
-CAPABILITY_GAP_DECLARATION = re.compile(r"^\s*capability(?:[ -]gap)?\s*:", re.I)
-CAPABILITY_GAP_CLAIM = re.compile(
-    r"\bno\s+(?:outbound\s+)?(?:network|internet)\s+(?:access|connectivity)\b"
-    r"|\bno\s+(?:network|internet)\s+(?:in|inside|from)\s+(?:the\s+|this\s+)?"
-    r"(?:jail|sandbox|container|worker|environment)\b",
-    re.I,
-)
+# A capability-gap claim is declared, never inferred from prose: an `unresolved` item or the
+# `summary` starting "Capability gap:" (dash, no colon, plural, and a leading bullet are
+# accepted). Free text such as "no network access attempted, per brief" is not a claim.
+CAPABILITY_GAP_DECLARATION = re.compile(r"^\W*capability[ -]gaps?\b", re.I)
 CAPABILITY_ATTEMPTS_REQUIRED = 2
 OUTCOME_NORMALIZATIONS = {
     "complete": "ready",
@@ -288,6 +281,9 @@ def result_schema_markdown():
         "`checks[].evidence` must be a non-empty string, such as a path or concise check result.",
         "`unresolved` is an array of non-empty strings; `partial`, `blocked`, and `failed` "
         "require at least one explanatory item.",
+        "A result that cannot proceed because a tool or capability is missing declares it as an "
+        "`unresolved` item starting `Capability gap:` and logs two failed `checks` named "
+        "`attempt 1` and `attempt 2` with the observed output as evidence.",
         "Validate each result with this command from the orchestrator skill directory:",
         "",
         "```sh",
@@ -308,27 +304,18 @@ def result_schema_markdown():
 
 
 def _check_capability_gap_proof(record):
-    """A non-ready result that claims a missing capability must log two failed attempts.
+    """A non-ready result that declares a missing capability must log two failed attempts.
 
-    The claim is an `unresolved` item declared as "capability gap: ..." (any non-ready
-    outcome) or, for `blocked` only, a narrow "no network access" style phrase in the
-    summary or unresolved text (a corpus sweep found a false positive when partial
-    results were scanned as free text). An
-    attempt is a `checks` entry named "attempt ..." with status `failed` and evidence.
-    This is a heuristic against bare assertions, not proof the attempts were real.
+    The declaration is an `unresolved` item or the `summary` starting "Capability gap".
+    An attempt is a `checks` entry named "attempt ..." with status `failed` and
+    evidence. This is a heuristic against bare assertions, not proof the attempts were
+    real, and it only sees declared claims.
     """
     claim = next(
-        (item.strip() for item in record["unresolved"] if CAPABILITY_GAP_DECLARATION.match(item)),
+        (text.strip() for text in (record["summary"], *record["unresolved"])
+         if CAPABILITY_GAP_DECLARATION.match(text)),
         None,
     )
-    if claim is None and record["outcome"] == "blocked":
-        # Free text is scanned only where the claim is the stated reason for stopping; a
-        # partial or failed result may mention an environment limit in passing.
-        claim = next(
-            (match.group(0) for text in (record["summary"], *record["unresolved"])
-             if (match := CAPABILITY_GAP_CLAIM.search(text))),
-            None,
-        )
     if claim is None:
         return
     attempts = sum(

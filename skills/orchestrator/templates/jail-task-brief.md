@@ -106,6 +106,7 @@ Text values must be non-empty strings with no NUL and at most 100,000 characters
 `checks` is an array of objects with exactly `name`, `status`, `evidence`; `status` must be one of `failed`, `not_run`, `passed`.
 `checks[].evidence` must be a non-empty string, such as a path or concise check result.
 `unresolved` is an array of non-empty strings; `partial`, `blocked`, and `failed` require at least one explanatory item.
+A result that cannot proceed because a tool or capability is missing declares it as an `unresolved` item starting `Capability gap:` and logs two failed `checks` named `attempt 1` and `attempt 2` with the observed output as evidence.
 Validate each result with this command from the orchestrator skill directory:
 
 ```sh

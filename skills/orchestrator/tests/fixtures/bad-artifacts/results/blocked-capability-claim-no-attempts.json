@@ -6,7 +6,7 @@
   "artifacts": [],
   "checks": [],
   "unresolved": [
-    "No network access in the sandbox, so the upstream archive could not be fetched."
+    "Capability gap: no network access in the sandbox, so the upstream archive could not be fetched."
   ],
   "next_action": "Coordinator to provide network access."
 }

@@ -15,17 +15,17 @@ Cases (one test method each, none sharing a fixture):
 3. Silently dead worker: rostered in workers.json with no result.json and no
    disposition.json. `check-closeout` refuses and names the task; a managed job
    whose pane finished without a receipt is not finished by `herdr-jobs finish`.
-4. Unproven capability-gap claim. A claim is structured: an `unresolved` item that
-   starts "Capability gap:" in any non-ready outcome (blocked, partial, failed). For
-   `blocked` only, a tight phrase ("no network access", "no network in the sandbox")
-   also counts. Free text is not scanned in partial/failed results because a corpus
-   sweep of ~985 real result.json files found a passing "(no network access)" note
-   there; broad phrases ("cannot access", "no tools", "could not resolve") are not
-   claims (permission denials, protected paths, decisions, conflicts stay valid).
-   Proof (a heuristic, not verification; no schema change): two `checks[]` entries
-   whose `name` starts with "attempt", `status` is `failed`, and `evidence` holds the
-   observed output. Otherwise `validate-result` rejects with "capability gap ... lacks
-   two logged attempts".
+4. Unproven capability-gap claim. A claim is declared, never inferred from prose: an
+   `unresolved` item or the `summary` starting "Capability gap" (case-insensitive;
+   dash, missing colon, plural, and a leading bullet accepted; `^\\W*capability[ -]gaps?\\b`)
+   in any non-ready outcome (blocked, partial, failed). Free text is not scanned: a
+   first rule matched phrases like "Cannot access" (permission denials), "no network
+   calls were made", and "no network access attempted, per brief", all legitimate.
+   Workers are told the form in the generated result schema. Proof (a heuristic, not
+   verification; no schema change): two `checks[]` entries whose `name` starts with
+   "attempt", `status` is `failed`, and `evidence` holds the observed output.
+   Otherwise `validate-result` rejects with "capability gap ... lacks two logged
+   attempts".
 """
 
 import json
@@ -237,6 +237,25 @@ class CapabilityGapTest(BadArtifactTest):
 
         self.assertEqual(process.returncode, 0, process.stderr)
 
+    def test_declaration_variants_are_all_rejected_without_attempts(self):
+        variants = {
+            "dash": ("Done for now.", "Capability gap - no network"),
+            "no colon": ("Done for now.", "capability gap no network"),
+            "plural": ("Done for now.", "Capability gaps: no network"),
+            "bullet": ("Done for now.", "- Capability gap: no network"),
+            "upper case": ("Done for now.", "CAPABILITY-GAP: no network"),
+            "summary": ("Capability gap: the archive host is unreachable.", "Matt must supply the archive."),
+        }
+        for name, (summary, unresolved) in variants.items():
+            with self.subTest(name):
+                process = self.check_blocked(summary, unresolved)
+                self.assertRejected(process, "capability gap", "lacks two logged attempts")
+
+    def test_a_word_that_merely_starts_like_the_declaration_is_not_one(self):
+        process = self.check_blocked("Done for now.", "Capabilities of the jail were not probed.")
+
+        self.assertEqual(process.returncode, 0, process.stderr)
+
     # Regression: legitimate blocked results the first, prose-scanning rule rejected.
     def assertLegitimate(self, summary, unresolved):
         process = self.check_blocked(summary, unresolved)
@@ -265,6 +284,14 @@ class CapabilityGapTest(BadArtifactTest):
     def test_spec_conflict_no_tools_may_is_accepted(self):
         self.assertLegitimate("Spec conflict.",
                               "The brief says no tools may write to /work while the spec requires a file there; which wins?")
+
+    def test_protected_path_with_no_network_access_attempted_is_accepted(self):
+        self.assertLegitimate("Blocked: protected path keys/ requested; no network access attempted, per brief.",
+                              "Override needed.")
+
+    def test_decision_with_no_network_access_needed_is_accepted(self):
+        self.assertLegitimate("Blocked on Matt's decision; no network access was needed for this read-only task.",
+                              "Choose A or B; no internet access is required either way.")
 
     def test_command_not_installed_stated_with_a_decision_is_accepted(self):
         self.assertLegitimate("Blocked on a time gate and an owner choice.",

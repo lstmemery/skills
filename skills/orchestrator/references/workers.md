@@ -158,12 +158,13 @@ Map the brief outcomes onto the current result contract: `success` is
 `outcome: partial` when the validator supports it (otherwise `failed` with an
 unresolved item), and `failed` is `outcome: failed`. A partial or blocked result
 must name the missing check, input, decision, or permission. A non-ready result
-that declares a capability gap (an `unresolved` item starting `Capability gap:`; for
-`blocked`, also a plain "no network access" claim) should log two failed attempts as
-`checks[]` entries named `attempt N: <command>` with the observed output as `evidence`;
-`validate-result` rejects the claim otherwise. This is a heuristic against bare
-assertions, not proof, and it never applies to permission denials, protected paths,
-or decisions (fixtures: `tests/fixtures/bad-artifacts/`). The coordinator
+that declares a capability gap (an `unresolved` item or the `summary` starting
+`Capability gap`, which the generated worker result schema tells workers to use) must
+log two failed attempts as `checks[]` entries named `attempt N: <command>` with the
+observed output as `evidence`; `validate-result` rejects the declaration otherwise.
+Only declared claims are checked, never prose, so permission denials, protected paths,
+and decisions are unaffected. The two-attempts rule is a heuristic, not proof
+(fixtures: `tests/fixtures/bad-artifacts/`). The coordinator
 retains final acceptance, synthesis, and release authority.
 
 ### Pre-dispatch checklist
