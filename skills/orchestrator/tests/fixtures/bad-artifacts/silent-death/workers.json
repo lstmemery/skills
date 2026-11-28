@@ -1,0 +1,9 @@
+{
+  "workers": [
+    {
+      "task_id": "task-1",
+      "assignment_revision": 1,
+      "directory": "worker-a"
+    }
+  ]
+}

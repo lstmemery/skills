@@ -57,6 +57,10 @@
     {
       "module": "test_native_jail_runner",
       "reason": "runner tests use a worktree-shaped cwd"
+    },
+    {
+      "module": "test_bad_artifacts",
+      "reason": "builds a git repository to check candidate head pinning"
     }
   ]
 }

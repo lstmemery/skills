@@ -1,0 +1,27 @@
+{
+  "task_id": "task-1",
+  "assignment_revision": 1,
+  "outcome": "ready",
+  "summary": "Candidate implements the requested change.",
+  "artifacts": [
+    {
+      "path": "/work/out/report.md",
+      "kind": "report"
+    }
+  ],
+  "checks": [
+    {
+      "name": "unit tests",
+      "status": "passed",
+      "evidence": "python3 -m unittest -> OK (3 tests)"
+    }
+  ],
+  "unresolved": [],
+  "next_action": "Review the candidate.",
+  "candidate": {
+    "repo": "/synthetic/repo",
+    "branch": "orch/task-1",
+    "base": "1111111111111111111111111111111111111111",
+    "head": "ffffffffffffffffffffffffffffffffffffffff"
+  }
+}

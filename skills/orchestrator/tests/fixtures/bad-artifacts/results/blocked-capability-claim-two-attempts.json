@@ -1,0 +1,23 @@
+{
+  "task_id": "task-1",
+  "assignment_revision": 1,
+  "outcome": "blocked",
+  "summary": "Blocked: no network access in the sandbox.",
+  "artifacts": [],
+  "checks": [
+    {
+      "name": "attempt 1: curl https://example.invalid/a.tgz",
+      "status": "failed",
+      "evidence": "curl: (6) Could not resolve host: example.invalid"
+    },
+    {
+      "name": "attempt 2: python3 -c urlopen(example.invalid)",
+      "status": "failed",
+      "evidence": "URLError: Temporary failure in name resolution"
+    }
+  ],
+  "unresolved": [
+    "No network, so the upstream archive could not be fetched."
+  ],
+  "next_action": "Coordinator to provide network access."
+}

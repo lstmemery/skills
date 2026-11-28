@@ -157,7 +157,11 @@ Map the brief outcomes onto the current result contract: `success` is
 `outcome: ready`, `ask` and `blocked` are `outcome: blocked`, `partial` is
 `outcome: partial` when the validator supports it (otherwise `failed` with an
 unresolved item), and `failed` is `outcome: failed`. A partial or blocked result
-must name the missing check, input, decision, or permission. The coordinator
+must name the missing check, input, decision, or permission. A blocked result
+that claims a capability gap ("no network", "tool unavailable") must log two
+failed attempts as `checks[]` entries named `attempt N: <command>` with the
+observed output as `evidence`; `validate-result` rejects the claim otherwise
+(fixtures: `tests/fixtures/bad-artifacts/`). The coordinator
 retains final acceptance, synthesis, and release authority.
 
 ### Pre-dispatch checklist

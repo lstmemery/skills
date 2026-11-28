@@ -1,0 +1,12 @@
+{
+  "task_id": "task-1",
+  "assignment_revision": 1,
+  "outcome": "blocked",
+  "summary": "Blocked: no network access in the sandbox.",
+  "artifacts": [],
+  "checks": [],
+  "unresolved": [
+    "No network, so the upstream archive could not be fetched."
+  ],
+  "next_action": "Coordinator to provide network access."
+}

@@ -1,0 +1,12 @@
+{
+  "task_id": "task-1",
+  "assignment_revision": 1,
+  "outcome": "blocked",
+  "summary": "Blocked: two designs satisfy the brief and the choice is the coordinator's.",
+  "artifacts": [],
+  "checks": [],
+  "unresolved": [
+    "Choose between flag A and flag B."
+  ],
+  "next_action": "Coordinator to provide network access."
+}

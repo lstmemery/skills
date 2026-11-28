@@ -44,6 +44,14 @@ DISPOSITION_FIELDS = {
 TERMINAL_DISPOSITIONS = {"completed", "blocked", "failed", "cancelled"}
 RESULT_OUTCOMES = {"ready", "partial", "blocked", "failed"}
 CHECK_STATUSES = {"passed", "failed", "not_run"}
+CAPABILITY_GAP_CLAIM = re.compile(
+    r"\b(?:no|without|lacks?|lacking)\s+(?:outbound\s+)?(?:network|internet|connectivity|tools?)\b"
+    r"|\b(?:network|internet|tools?|binary|command|api|service)\b[^.\n]{0,40}"
+    r"\b(?:unavailable|not available|inaccessible|unreachable|not installed)\b"
+    r"|\b(?:cannot|can't|unable to|could not|couldn't)\s+(?:reach|access|connect|resolve)\b",
+    re.I,
+)
+CAPABILITY_ATTEMPTS_REQUIRED = 2
 OUTCOME_NORMALIZATIONS = {
     "complete": "ready",
     "completed": "ready",
@@ -295,6 +303,28 @@ def result_schema_markdown():
     )) + "\n"
 
 
+def _check_capability_gap_proof(record):
+    """A blocked result that claims a missing capability must log two failed attempts.
+
+    An attempt is a `checks` entry named "attempt ..." with status `failed` and
+    the observed output as its evidence.
+    """
+    claim = next((match.group(0) for text in (record["summary"], *record["unresolved"])
+                  if (match := CAPABILITY_GAP_CLAIM.search(text))), None)
+    if claim is None:
+        return
+    attempts = sum(
+        1 for check in record["checks"]
+        if check["status"] == "failed" and check["name"].strip().lower().startswith("attempt")
+    )
+    if attempts < CAPABILITY_ATTEMPTS_REQUIRED:
+        records.invalid(
+            f"blocked result claims a capability gap ({claim!r}) but lacks two logged attempts: "
+            f"found {attempts} failed checks[] entries named 'attempt ...' with evidence; "
+            "log two attempts or name the decision or input that is actually missing"
+        )
+
+
 def validate_result(path, identity, repository_changes=False):
     validate_result_record(_read_json(path, "result.json"), identity, repository_changes)
 
@@ -349,6 +379,9 @@ def validate_result_record(record, identity, repository_changes=False):
         records.text(item, f"unresolved[{index}]")
     if record["outcome"] in {"partial", "blocked", "failed"} and not unresolved:
         records.invalid("partial, blocked, and failed results require an explanatory unresolved item")
+
+    if record["outcome"] == "blocked":
+        _check_capability_gap_proof(record)
 
     if "candidate" in record:
         _validate_candidate(record["candidate"])
