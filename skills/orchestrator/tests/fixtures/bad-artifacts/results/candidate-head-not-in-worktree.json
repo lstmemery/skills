@@ -5,7 +5,7 @@
   "summary": "Candidate implements the requested change.",
   "artifacts": [
     {
-      "path": "/work/out/report.md",
+      "path": "/srv/worker-output/report.md",
       "kind": "report"
     }
   ],
