@@ -15,7 +15,9 @@ PACKAGE = Path(__file__).resolve().parents[1]
 HERDR_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "herdr"
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
+from support import isolate_admission_state
 from herdr_jobs.admission import AdmissionStore
+from herdr_jobs.admission_gates import launch_context, preview_token
 from herdr_jobs.codex_model import STATUS_LINE_OVERRIDE, startup_probe
 from herdr_jobs.engine import Engine
 from herdr_jobs.records import (JobError, digest, effort_arguments, jail_context_path, load_json, prepare,
@@ -614,14 +616,26 @@ class TransportTest(unittest.TestCase):
         task = self.root / "task.md"
         task.write_text("Perform the substantive synthetic assignment.\n")
         manifest = self.root / "request.json"
-        save(manifest, {"schema_version": 1, "request_id": "pinned-startup-test", "jobs": [
+        document = {"schema_version": 1, "request_id": "pinned-startup-test", "jobs": [
             {"job_id": "j1", "name": "Pinned model fixture", "task_kind": "ordinary", "task_file": str(task),
              "cwd": str(self.root), "output_expectation": "A fixture report.", "writes_repository": False,
              "override": {"runtime": "codex", "model": "gpt-6.2-astra", "provider": "codex",
-                          "effort": "xhigh", "instruction": "Use the pinned model."}}]})
+                          "effort": "xhigh", "instruction": "Use the pinned model."}}]}
+        save(manifest, document)
         request = prepare(manifest, PACKAGE / "launch-policy.json")
         capabilities = {"models": {"j1": "gpt-6.2-astra"}, "session_id": "fixture", "binding": self.adapter.binding}
         run_dir = self.root / "run"
+        isolate_admission_state(self, self.root / "admission")
+        # Host Astra passes the launch gate only with Matt's approval of the preview token.
+        preview = self.root / "preview-run"
+        preview.mkdir()
+        previewed = Engine(preview, self.adapter, Deadline(2), AdmissionStore(self.root / "preview-admission"))
+        previewed.initialize(request, capabilities, None)
+        job = previewed.state["jobs"][0]
+        document["jobs"][0]["astra_approval"] = preview_token(
+            job["provider"], job["admission_model"], request["request_id"], launch_context(job["spec"], run_dir))
+        save(manifest, document)
+        request = prepare(manifest, PACKAGE / "launch-policy.json")
         run_dir.mkdir()
         engine = Engine(run_dir, self.adapter, Deadline(2), AdmissionStore(self.root / "admission"))
         engine.initialize(request, capabilities, None)

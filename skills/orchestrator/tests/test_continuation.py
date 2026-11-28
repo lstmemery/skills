@@ -14,6 +14,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
 from herdr_jobs.cli import main
+from herdr_jobs.codex_model import startup_probe
 from herdr_jobs.engine import Engine
 from herdr_jobs.records import digest, encoded, load_json, prepare, run_lock
 from herdr_jobs.transport import Deadline, NativeTransport
@@ -223,7 +224,19 @@ class ContinuationTest(unittest.TestCase):
         # A worker started before activation carries no token.
         self.start_run({"runtime": "codex", "provider": "codex", "model": "gpt-6.2-astra",
                         "effort": "xhigh", "instruction": "Use Astra."}, name="astra", restored=True)
-        code, result = self.call()
+        # The pinned model is still verified from the owned pane and its rollout.
+        session_id = "12345678-abcd-1234-5678-123456789abc"
+        codex_home = self.root / "codex-home"
+        rollout = codex_home / "sessions/2026/11/27" / f"rollout-2026-11-27T11-00-00-{session_id}.jsonl"
+        rollout.parent.mkdir(parents=True)
+        rollout.write_text("".join(json.dumps(record) + "\n" for record in (
+            {"type": "session_meta", "payload": {"id": session_id, "cwd": str(self.root.resolve())}},
+            {"type": "turn_context", "payload": {"model": "gpt-6.2-astra", "turn_id": "probe-turn"}},
+            {"type": "event_msg", "payload": {"type": "user_message", "message": startup_probe(self.original)}},
+            {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "probe-turn"}})))
+        self.pane.output += f" Ask Codex to do anything\n  {session_id} · GPT-6.2 Astra"
+        with patch.dict("os.environ", {"CODEX_HOME": str(codex_home)}):
+            code, result = self.call()
         self.assertEqual(code, 0, result)
 
     def test_supervised_followup_keeps_the_recovery_fence(self):
