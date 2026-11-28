@@ -44,11 +44,15 @@ DISPOSITION_FIELDS = {
 TERMINAL_DISPOSITIONS = {"completed", "blocked", "failed", "cancelled"}
 RESULT_OUTCOMES = {"ready", "partial", "blocked", "failed"}
 CHECK_STATUSES = {"passed", "failed", "not_run"}
+# A capability-gap claim is structured first: an `unresolved` item that starts with
+# "capability gap:" or "capability:". The free-text patterns are deliberately tight
+# and anchored to the worker's own environment; permission denials, protected paths,
+# decisions, conflicts, and offline notes ("no network calls were made") do not match.
+CAPABILITY_GAP_DECLARATION = re.compile(r"^\s*capability(?:[ -]gap)?\s*:", re.I)
 CAPABILITY_GAP_CLAIM = re.compile(
-    r"\b(?:no|without|lacks?|lacking)\s+(?:outbound\s+)?(?:network|internet|connectivity|tools?)\b"
-    r"|\b(?:network|internet|tools?|binary|command|api|service)\b[^.\n]{0,40}"
-    r"\b(?:unavailable|not available|inaccessible|unreachable|not installed)\b"
-    r"|\b(?:cannot|can't|unable to|could not|couldn't)\s+(?:reach|access|connect|resolve)\b",
+    r"\bno\s+(?:outbound\s+)?(?:network|internet)\s+(?:access|connectivity)\b"
+    r"|\bno\s+(?:network|internet)\s+(?:in|inside|from)\s+(?:the\s+|this\s+)?"
+    r"(?:jail|sandbox|container|worker|environment)\b",
     re.I,
 )
 CAPABILITY_ATTEMPTS_REQUIRED = 2
@@ -304,13 +308,27 @@ def result_schema_markdown():
 
 
 def _check_capability_gap_proof(record):
-    """A blocked result that claims a missing capability must log two failed attempts.
+    """A non-ready result that claims a missing capability must log two failed attempts.
 
-    An attempt is a `checks` entry named "attempt ..." with status `failed` and
-    the observed output as its evidence.
+    The claim is an `unresolved` item declared as "capability gap: ..." (any non-ready
+    outcome) or, for `blocked` only, a narrow "no network access" style phrase in the
+    summary or unresolved text (a corpus sweep found a false positive when partial
+    results were scanned as free text). An
+    attempt is a `checks` entry named "attempt ..." with status `failed` and evidence.
+    This is a heuristic against bare assertions, not proof the attempts were real.
     """
-    claim = next((match.group(0) for text in (record["summary"], *record["unresolved"])
-                  if (match := CAPABILITY_GAP_CLAIM.search(text))), None)
+    claim = next(
+        (item.strip() for item in record["unresolved"] if CAPABILITY_GAP_DECLARATION.match(item)),
+        None,
+    )
+    if claim is None and record["outcome"] == "blocked":
+        # Free text is scanned only where the claim is the stated reason for stopping; a
+        # partial or failed result may mention an environment limit in passing.
+        claim = next(
+            (match.group(0) for text in (record["summary"], *record["unresolved"])
+             if (match := CAPABILITY_GAP_CLAIM.search(text))),
+            None,
+        )
     if claim is None:
         return
     attempts = sum(
@@ -319,9 +337,9 @@ def _check_capability_gap_proof(record):
     )
     if attempts < CAPABILITY_ATTEMPTS_REQUIRED:
         records.invalid(
-            f"blocked result claims a capability gap ({claim!r}) but lacks two logged attempts: "
-            f"found {attempts} failed checks[] entries named 'attempt ...' with evidence; "
-            "log two attempts or name the decision or input that is actually missing"
+            f"{record['outcome']} result claims a capability gap ({claim[:60]!r}) but lacks two "
+            f"logged attempts: found {attempts} failed checks[] entries named 'attempt ...' with "
+            "evidence; log two attempts, or drop the claim and name the decision or input missing"
         )
 
 
@@ -380,7 +398,7 @@ def validate_result_record(record, identity, repository_changes=False):
     if record["outcome"] in {"partial", "blocked", "failed"} and not unresolved:
         records.invalid("partial, blocked, and failed results require an explanatory unresolved item")
 
-    if record["outcome"] == "blocked":
+    if record["outcome"] != "ready":
         _check_capability_gap_proof(record)
 
     if "candidate" in record:

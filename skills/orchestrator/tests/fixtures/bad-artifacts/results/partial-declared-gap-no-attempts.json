@@ -1,0 +1,12 @@
+{
+  "task_id": "task-1",
+  "assignment_revision": 1,
+  "outcome": "partial",
+  "summary": "Partial: the upstream archive was not fetched.",
+  "artifacts": [],
+  "checks": [],
+  "unresolved": [
+    "Capability gap: curl cannot reach the archive host from the sandbox."
+  ],
+  "next_action": "Coordinator to provide network access."
+}

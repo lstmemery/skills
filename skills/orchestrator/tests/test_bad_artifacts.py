@@ -15,12 +15,17 @@ Cases (one test method each, none sharing a fixture):
 3. Silently dead worker: rostered in workers.json with no result.json and no
    disposition.json. `check-closeout` refuses and names the task; a managed job
    whose pane finished without a receipt is not finished by `herdr-jobs finish`.
-4. Unproven capability-gap claim: an `outcome: blocked` result that says "no network"
-   or "tool unavailable" must carry at least two logged attempts. Representation
-   (least invasive; no schema change): two `checks[]` entries whose `name` starts
-   with "attempt", `status` is `failed`, and `evidence` holds the observed output.
-   Without them `validate-result` rejects with "capability gap ... lacks two logged
-   attempts". Blocked results that need a decision, not a capability, are unaffected.
+4. Unproven capability-gap claim. A claim is structured: an `unresolved` item that
+   starts "Capability gap:" in any non-ready outcome (blocked, partial, failed). For
+   `blocked` only, a tight phrase ("no network access", "no network in the sandbox")
+   also counts. Free text is not scanned in partial/failed results because a corpus
+   sweep of ~985 real result.json files found a passing "(no network access)" note
+   there; broad phrases ("cannot access", "no tools", "could not resolve") are not
+   claims (permission denials, protected paths, decisions, conflicts stay valid).
+   Proof (a heuristic, not verification; no schema change): two `checks[]` entries
+   whose `name` starts with "attempt", `status` is `failed`, and `evidence` holds the
+   observed output. Otherwise `validate-result` rejects with "capability gap ... lacks
+   two logged attempts".
 """
 
 import json
@@ -188,12 +193,20 @@ class SilentDeathTest(BadArtifactTest):
         self.assertFalse(result["finish_complete"], result)
         self.assertFalse(any(event["action"] == "workspace_close" for event in harness.events()))
         self.assertFalse((output / "disposition.json").exists())
-        self.assertIn("job0", json.dumps(result["finish"]["jobs"]))
+        self.assertIn("worker is not settled with a collected receipt",
+                      result["finish"]["jobs"]["job0"]["issue"])
 
 
 class CapabilityGapTest(BadArtifactTest):
     def check(self, name):
         return self.validate_result(self.fixture_result(name))
+
+    def check_blocked(self, summary, unresolved, outcome="blocked"):
+        record = json.loads(self.fixture_result("blocked-decision-needed").read_text())
+        record.update(outcome=outcome, summary=summary, unresolved=[unresolved])
+        path = self.root / "result.json"
+        path.write_text(json.dumps(record))
+        return self.validate_result(path)
 
     def test_no_network_claim_without_logged_attempts_is_rejected(self):
         process = self.check("blocked-capability-claim-no-attempts")
@@ -209,6 +222,53 @@ class CapabilityGapTest(BadArtifactTest):
         process = self.check("blocked-capability-claim-two-attempts")
 
         self.assertEqual(process.returncode, 0, process.stderr)
+
+    def test_declared_gap_is_rejected_for_every_non_ready_outcome(self):
+        for outcome in ("blocked", "partial", "failed"):
+            with self.subTest(outcome=outcome):
+                process = self.check(f"{outcome}-declared-gap-no-attempts")
+                self.assertRejected(process, f"{outcome} result claims a capability gap",
+                                    "lacks two logged attempts")
+
+    def test_passing_environment_note_in_a_partial_result_is_not_a_claim(self):
+        process = self.check_blocked(
+            "Round 2 is committed; the live run remains open.",
+            "Assumption not verified in source (no network access).", outcome="partial")
+
+        self.assertEqual(process.returncode, 0, process.stderr)
+
+    # Regression: legitimate blocked results the first, prose-scanning rule rejected.
+    def assertLegitimate(self, summary, unresolved):
+        process = self.check_blocked(summary, unresolved)
+        self.assertEqual(process.returncode, 0, process.stderr)
+
+    def test_decision_with_no_network_calls_note_is_accepted(self):
+        self.assertLegitimate("Needs a decision on which disk to wipe.",
+                              "Matt's decision; no network calls were made, as the brief required.")
+
+    def test_decision_worked_without_network_is_accepted(self):
+        self.assertLegitimate("Decision needed: keep 30 or 90 days?",
+                              "Worked offline without network per brief.")
+
+    def test_permission_denied_cannot_access_is_accepted(self):
+        self.assertLegitimate("Permission denied writing ~/.config/x; stopped per stop_rules.",
+                              "Cannot access ~/.config/x: permission denied; Matt must grant write access.")
+
+    def test_protected_path_unable_to_access_is_accepted(self):
+        self.assertLegitimate("Stopped at a protected path.",
+                              "Unable to access keys/ because it is a protected path; needs an override from Matt.")
+
+    def test_merge_conflict_could_not_resolve_is_accepted(self):
+        self.assertLegitimate("Merge conflict needs a design choice.",
+                              "Could not resolve the merge conflict in SKILL.md without a design choice from Matt.")
+
+    def test_spec_conflict_no_tools_may_is_accepted(self):
+        self.assertLegitimate("Spec conflict.",
+                              "The brief says no tools may write to /work while the spec requires a file there; which wins?")
+
+    def test_command_not_installed_stated_with_a_decision_is_accepted(self):
+        self.assertLegitimate("Blocked on a time gate and an owner choice.",
+                              "The omp-train command is unavailable in this shell; the owner must choose the window.")
 
     def test_blocked_decision_without_a_capability_claim_is_unaffected(self):
         process = self.check("blocked-decision-needed")
