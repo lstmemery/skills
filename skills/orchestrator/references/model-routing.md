@@ -126,7 +126,7 @@ Use ambiguity, cross-file impact, and conflicting evidence to select the
 initial level. Subsequent escalation requires the demonstrated failure evidence
 described above; confidence or extra tokens alone are not promotion evidence.
 
-Use `gpt-6.2-sol` for Codex levels 6 and 7 at high and max effort, respectively.
+Use `gpt-6.2-sol` for Codex levels 6 and 7 at high and xhigh effort, respectively.
 
 ## Fallback and quota evidence
 

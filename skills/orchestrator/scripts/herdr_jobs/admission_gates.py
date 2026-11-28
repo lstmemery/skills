@@ -19,7 +19,7 @@ CAPPED_EFFORTS = ("off", "none", "minimal", "low", "medium", "high", "xhigh")
 # A family is a whole word anywhere in a name; only an exact version, optionally
 # dated, can be approved or exempted.
 ASTRA = re.compile(r"(?<![a-z])astra(?![a-z])")
-CAPPED_FAMILY = re.compile(r"(?<![a-z])(?:astra|opus(?:plan)?)(?![a-z])")
+CAPPED_FAMILY = re.compile(r"(?<![a-z])(?:astra|sol|opus(?:plan)?)(?![a-z])")
 OVER_CAP_SUFFIX = re.compile(r"(?<![a-z])(?:max|ultra)(?![a-z])")
 ASTRA_ID = re.compile(r"gpt-[0-9]+(?:\.[0-9]+)*-astra(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?")
 PROBE_SECONDS = 10
@@ -170,13 +170,13 @@ def override_rules(path, now):
 
 
 def check_effort(names, effort):
-    """Cap Astra and Opus at xhigh, inside and outside the jail."""
+    """Cap Astra, Sol and Opus at xhigh, inside and outside the jail."""
     # Only what follows the family word is an effort suffix; a provider prefix is not.
     suffixes = [name[[*CAPPED_FAMILY.finditer(name)][-1].end():] for name in names
                 if CAPPED_FAMILY.search(name)]
     if suffixes and (effort not in CAPPED_EFFORTS
                      or any(OVER_CAP_SUFFIX.search(suffix) for suffix in suffixes)):
-        raise LaunchRefused("Astra and Claude Opus require explicit effort at or below xhigh", "assignment")
+        raise LaunchRefused("Astra, Sol and Claude Opus require explicit effort at or below xhigh", "assignment")
 
 
 def check_assignment(provider, model, request_id, context):

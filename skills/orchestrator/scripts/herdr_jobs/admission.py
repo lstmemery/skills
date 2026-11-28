@@ -661,7 +661,7 @@ def parser():
     acquire.add_argument("--model", required=True)
     acquire.add_argument("--lease-id", required=True)
     acquire.add_argument("--run-id", default="")
-    acquire.add_argument("--effort", help="explicit effort; required for Astra and Opus")
+    acquire.add_argument("--effort", help="explicit effort; required for Astra, Sol and Opus")
     acquire.add_argument("--approve-token", help="token approved from this exact acquisition dry-run")
     acquire.add_argument("--dry-run", action="store_true", help="print approval token without quota/host calls or writes")
     acquire.add_argument("--policy", default=str(POLICY_PATH))

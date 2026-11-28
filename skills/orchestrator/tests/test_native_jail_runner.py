@@ -180,7 +180,7 @@ class NativeJailRunnerTests(unittest.TestCase):
                         ("-m", "gpt-6-luna", "-c", "model_reasoning_effort=max"),
                         ("-c", 'model="gpt-6-luna" # cheap', "-c", "model_reasoning_effort=max"),
                         ("-c", "model=gpt-6-luna", "-c", r'model_reasoning_effort="m\u0061x"'),
-                        ("-mgpt-6.2-sol", "-c", "model_reasoning_effort=max"),
+                        ("-mgpt-6.2-sol", "-c", "model_reasoning_effort=xhigh"),
                         ("-c", "model_providers.train-openai.stream_idle_timeout_ms=600000")):
             with self.subTest(options=options):
                 self.assertIsNone(self.run_options(*options))
@@ -198,7 +198,9 @@ class NativeJailRunnerTests(unittest.TestCase):
                         ("-m", "default", "-c", "model_reasoning_effort=max"),
                         ("-m", "gpt-6-luna", "-c", 'model="gpt-6.2-astra"', "-c", "model_reasoning_effort=max"),
                         ("-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=xhigh",
-                         "-c", "model_reasoning_effort=max")):
+                         "-c", "model_reasoning_effort=max"),
+                        ("-mgpt-6.2-sol", "-c", "model_reasoning_effort=max"),
+                        ("-m", "gpt-6.1-sol", "-c", "model_reasoning_effort=max")):
             with self.subTest(options=options):
                 self.assertIn("xhigh", self.run_options(*options))
 

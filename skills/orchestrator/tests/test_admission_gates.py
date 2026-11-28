@@ -148,7 +148,8 @@ class AdmissionGatesTest(unittest.TestCase):
     def test_unrelated_names_are_not_the_family(self):
         self.healthy_quota()
         for provider, model, effort in (("openrouter", "octopus-v4", "max"), ("openrouter", "mastra-coder", "high"),
-                                        ("opencode-go", "castrato-7b", "max"), ("codex", "gpt-6.2-astrazeneca", "max")):
+                                        ("opencode-go", "castrato-7b", "max"), ("codex", "gpt-6.2-astrazeneca", "max"),
+                                        ("openrouter", "solar-pro", "max"), ("openrouter", "console-7b", "max")):
             with self.subTest(model=model):
                 self.assertIsNone(preview_token(provider, model, "request", {"effort": effort}))
                 self.assertTrue(self.store.acquire(provider, model, model, 4,
@@ -216,7 +217,9 @@ class AdmissionGatesTest(unittest.TestCase):
                                 ("Claude Opus 5.5", "github-copilot"), ("opusplan", "claude"),
                                 ("claude-opus-5-5/max", "claude"), ("qwen3.8-27b-claude-opus-distill", "llama-local"),
                                 ("claude-opus-5-5", "claude"),
-                                ("anthropic/claude-opus-5-5", "claude"), ("opus", "claude")):
+                                ("anthropic/claude-opus-5-5", "claude"), ("opus", "claude"),
+                                ("gpt-6.2-sol", "codex"), ("gpt-6.1-sol", "codex"),
+                                ("openai-codex/gpt-6.2-sol", "openai-codex"), ("gpt-6.2-sol/max", "codex")):
             for mode in ("agent", "jail"):
                 for effort in ("max", "auto", None):
                     with self.subTest(model=model, mode=mode, effort=effort):
@@ -235,7 +238,7 @@ class AdmissionGatesTest(unittest.TestCase):
     def test_luna_max_and_other_models_are_allowed_above_the_floor(self):
         self.healthy_quota()
         for provider, model, effort in (("openai-codex", "gpt-6-luna", "max"),
-                                        ("codex", "gpt-6.2-sol", "max"),
+                                        ("codex", "gpt-6.2-sol", "xhigh"),
                                         ("claude", "claude-opus-5-5", "xhigh")):
             result = self.store.acquire(provider, model, model, 4,
                                         launch_context={"effort": effort})
@@ -330,6 +333,9 @@ class AdmissionGatesTest(unittest.TestCase):
                                launch_context={"effort": "xhigh"})
         with self.assertRaisesRegex(JobError, "xhigh"):
             self.store.acquire("claude", "claude-opus-5-5", "opus", 4,
+                               launch_context={"effort": "max"})
+        with self.assertRaisesRegex(JobError, "xhigh"):
+            self.store.acquire("codex", "gpt-6.2-sol", "sol", 4,
                                launch_context={"effort": "max"})
 
     def test_gates_apply_until_the_job_has_launched(self):

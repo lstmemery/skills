@@ -17,10 +17,11 @@ fresh worker, so its attempt passes them again with the job's own approval.
   a `-YYYY-MM-DD` date, can be approved: other names get no token and are
   refused, and a token for one version never admits another. Prefer
   `gpt-6.2-sol` when Astra is not approved. Jailed Astra needs no token.
-- Astra and Claude Opus (`astra`, `opus` or `opusplan` as a whole word) require
-  explicit effort at or below `xhigh`, including inside the jail; pass `xhigh`
-  if a route defaults higher. Implicit/`auto` effort and a `max`/`ultra` suffix
-  after the family word are refused; a provider prefix does not count. Luna `max` and Sol `max` remain allowed.
+- Astra, Sol and Claude Opus (`astra`, `sol`, `opus` or `opusplan` as a whole
+  word) require explicit effort at or below `xhigh`, including inside the jail;
+  pass `xhigh` if a route defaults higher. Implicit/`auto` effort and a
+  `max`/`ultra` suffix after the family word are refused; a provider prefix does
+  not count. Luna `max` remains allowed. Sol joined the cap on 2026-11-26.
 - New Codex launches require more than 10% remaining in every reported window.
   The gate runs exactly `quota-axi --provider codex --json --no-credential-refresh`
   at most once per call, for at most 10 seconds and half of the call's remaining
