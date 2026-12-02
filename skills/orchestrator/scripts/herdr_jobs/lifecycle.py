@@ -211,6 +211,13 @@ class JobLifecycle:
         state = deepcopy(dict(original))
         self._validate(state)
         observation = self._normalize_observation(observation)
+        observed_attempt = observation.get("attempt_id")
+        if observed_attempt is not None and observed_attempt != _attempt_id(state):
+            return Transition(state, reason="observation belongs to another attempt")
+        observed_effect = observation.get("effect")
+        if (observation.get("effect_receipt") is True and observed_effect is not None
+                and observed_effect != _pending_action(state)):
+            return Transition(state, reason="receipt belongs to another effect")
 
         # A provider rate limit is a verified outcome even when the provider
         # response arrived while an effect was pending.  Clear that known

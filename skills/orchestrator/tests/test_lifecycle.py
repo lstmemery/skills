@@ -172,6 +172,25 @@ class BrokenObservationPort(ImmediatePort):
 
 
 class LifecycleTest(unittest.TestCase):
+    def test_receipt_for_another_effect_does_not_complete_pending_release(self):
+        current = job()
+        current.update(phase="failed", admission_acquired=True,
+                       admission_lease_id="current", pending_effect={"action": "admission_release"})
+        result = JobLifecycle().step(current, {"effect_receipt": True, "effect": "start",
+                                               "attempt_id": current["attempt_id"]})
+        self.assertTrue(result.state["admission_acquired"])
+        self.assertEqual(result.state["pending_effect"], {"action": "admission_release"})
+
+    def test_delayed_release_receipt_from_old_attempt_does_not_free_current_slot(self):
+        current = job()
+        current.update(phase="failed", admission_acquired=True,
+                       admission_lease_id="current", pending_effect={"action": "admission_release"})
+        old = {"effect_receipt": True, "released": True, "attempt_id": "b" * 32}
+        result = JobLifecycle().step(current, old)
+        self.assertTrue(result.state["admission_acquired"])
+        self.assertEqual(result.state["pending_effect"], {"action": "admission_release"})
+        self.assertFalse(result.state["settled"])
+
     def test_untrusted_cwd_reconciles_pending_start_as_failed_without_replay(self):
         current = job()
         current.update(phase="moved", pane_id="owned-pane", pending_effect={"action": "start"})
