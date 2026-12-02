@@ -35,6 +35,7 @@ Load only the procedures relevant to the next action:
 - Ownership transfer: [successor](references/successor.md) before mutation.
 - Usage limits: [quota recovery](references/quota-recovery.md).
 - Integration/merge: [review and preflight](references/review.md).
+- Model, harness, or image change: [regression canary](references/offline-canary.md).
 
 Return verified outcomes, absolute artifact paths, checks, worker dispositions,
 and any blocker or pending user decision. Preserve work with uncertain ownership.
