@@ -172,6 +172,36 @@ class BrokenObservationPort(ImmediatePort):
 
 
 class LifecycleTest(unittest.TestCase):
+    def test_silent_working_attempt_reports_timeout_without_releasing_reservation(self):
+        current = job()
+        current.update(phase="submitted", activity_seen=True, admission_acquired=True,
+                       admission_lease_id="current")
+        first = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                 "progress_fingerprint": "a" * 64, "observed_at": "2026-12-01T00:00:00+00:00"}
+        reducer = JobLifecycle()
+        initial = reducer.step(current, first)
+        later = {**first, "observed_at": "2026-12-01T00:05:01+00:00"}
+        stalled = reducer.step(initial.state, later)
+        self.assertIn("progress timeout", stalled.state["issue"])
+        self.assertTrue(stalled.state["admission_acquired"])
+        self.assertFalse(stalled.state["settled"])
+        self.assertEqual(stalled.effects, [])
+        resumed = reducer.step(stalled.state, {**later, "progress_fingerprint": "b" * 64})
+        self.assertIsNone(resumed.state["issue"])
+        self.assertTrue(resumed.state["admission_acquired"])
+
+    def test_progress_clock_is_owned_by_the_attempt(self):
+        current = job()
+        current.update(phase="submitted", activity_seen=True, admission_acquired=True,
+                       admission_lease_id="current", history=[{
+                           "action": "progress", "attempt_id": "b" * 32,
+                           "fingerprint": "a" * 64, "observed_at": "2020-01-01T00:00:00+00:00"}])
+        observation = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                       "progress_fingerprint": "a" * 64, "observed_at": "2026-12-01T00:00:00+00:00"}
+        result = JobLifecycle().step(current, observation)
+        self.assertIsNone(result.state.get("issue"))
+        self.assertTrue(result.state["admission_acquired"])
+
     def test_receipt_for_another_effect_does_not_complete_pending_release(self):
         current = job()
         current.update(phase="failed", admission_acquired=True,

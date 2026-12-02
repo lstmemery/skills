@@ -217,6 +217,42 @@ class TransportTest(unittest.TestCase):
         with self.assertRaisesRegex(JobError, "export has not been bound"):
             self.adapter.preflight({"jobs": [self.spec]})
 
+    def test_jail_preflight_refuses_an_unreadable_worker_path_named_in_brief(self):
+        spec = self.prepared_jail_spec(None)
+        spec["task"] = "Follow the brief at /work/missing-brief.md before starting."
+        self.adapter.binding["jail_export"] = {"verified": True, "host_root": str(self.root),
+                                                "worker_root": "/work"}
+        with patch("herdr_jobs.transport.shutil.which", return_value="/usr/bin/codex-jail-agent"):
+            with self.assertRaisesRegex(JobError, "worker.*input"):
+                self.adapter.preflight({"jobs": [spec]})
+        self.assertFalse(any(call[:3] == ["herdr", "pane", "split"] for call in self.calls))
+
+    def test_jail_preflight_accepts_declared_worker_input_and_rejects_host_spelling(self):
+        spec = self.prepared_jail_spec(None)
+        spec["task"] = "Read /work/acceptance_test.md before starting."
+        self.adapter.binding["jail_export"] = {"verified": True, "host_root": str(self.root),
+                                                "worker_root": "/work"}
+        with patch("herdr_jobs.transport.shutil.which", return_value="/usr/bin/codex-jail-agent"):
+            self.adapter.preflight({"jobs": [spec]})
+            spec["task"] = f"Read {self.root / 'acceptance_test.md'} before starting."
+            with self.assertRaisesRegex(JobError, "worker.*input"):
+                self.adapter.preflight({"jobs": [spec]})
+
+    def test_jail_preflight_checks_each_input_in_a_single_instruction(self):
+        spec = self.prepared_jail_spec(None)
+        spec["task"] = "Read /work/acceptance_test.md and /work/missing.md."
+        self.adapter.binding["jail_export"] = {"verified": True, "host_root": str(self.root),
+                                                "worker_root": "/work"}
+        with patch("herdr_jobs.transport.shutil.which", return_value="/usr/bin/codex-jail-agent"):
+            with self.assertRaisesRegex(JobError, "worker.*input"):
+                self.adapter.preflight({"jobs": [spec]})
+
+    def test_working_observation_includes_fingerprint_of_visible_pane(self):
+        self.agent.update(agent_status="working", pane_id="moved:1", agent="codex", name="c9-fixture")
+        self.pane_output = "Worker progress line"
+        observation = self.adapter.observe(self.job)
+        self.assertEqual(observation["progress_fingerprint"], digest(b"Worker progress line"))
+
     def test_jail_preflight_resolves_installed_codex_wrapper(self):
         spec = self.prepared_jail_spec(None)
         self.adapter.binding["jail_export"] = {"verified": True, "host_root": str(self.root),

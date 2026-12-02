@@ -1639,6 +1639,21 @@ class JobsTest(unittest.TestCase):
         self.call("resume")
         self.assertEqual(self.state()["jobs"][0]["worker_disposition"], "cancelled")
 
+    def test_status_reports_silent_live_worker_without_releasing_its_slot(self):
+        observation = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                       "progress_fingerprint": "a" * 64}
+        self.configure(observation=observation)
+        self.call()
+        state = self.state()
+        job = state["jobs"][0]
+        entry = next(item for item in job["history"] if item.get("action") == "progress")
+        entry["observed_at"] = "2020-01-01T00:00:00+00:00"
+        (self.run / "state.json").write_bytes(encoded(state))
+        _, result = self.call("status")
+        self.assertIn("progress timeout", result["jobs"][0]["issue"])
+        self.assertTrue(self.state()["jobs"][0]["admission_acquired"])
+        self.assertEqual(AdmissionStore(self.admission_dir).status()["active_count"], 1)
+
     def test_first_cancellation_accepts_verified_external_workspace_retirement_without_receipt(self):
         self.configure(jobs={"job0": "working"})
         self.call()

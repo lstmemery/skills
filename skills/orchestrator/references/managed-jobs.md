@@ -48,7 +48,11 @@ through their recorded pane IDs until all jobs settle or the deadline expires,
 even when an observation does not verify active work. They do not use the
 focused workspace as a completion signal and checkpoint the latest observation
 if the deadline expires. `status` remains observation-only and never launches
-a job.
+a job. A verified working pane whose visible output fingerprint does not change
+for 300 seconds reports a progress timeout in the job issue; this is independent
+of the result receipt and provider stream timeout. It is a prompt to inspect,
+not proof that the worker stopped, and it does not release the admission slot.
+A changed pane clears that warning. Zero-budget status does not observe progress.
 
 `cleanup-stale` defaults to a read-only report. It maps held provider leases
 for settled jobs to managed run state and, with `--apply`, delegates mapped
@@ -429,7 +433,12 @@ to the protected list automatically, and a declared `editable_paths` entry
 that overlaps any protected path is rejected before launch. Jailed jobs must
 also provide `required_context` entries with at least one test and one fixture;
 the helper resolves and checks each entry before the jail launcher runs, and
-the launcher repeats that check from its launch request.
+the launcher repeats that check from its launch request. The task is sent inline.
+Explicit read/open/inspect/load/source/cat/follow/consult instructions naming
+absolute paths must use a declared worker-visible context path; the preflight
+rejects an undeclared path. This check is not a general natural-language parser:
+list every input in `required_context` and check the rendered brief for any
+other references before dispatch.
 
 A task file that is a structured worker brief must carry a `json worker-brief`
 declaration matching the job’s identity, `cwd`, repository binding, and path

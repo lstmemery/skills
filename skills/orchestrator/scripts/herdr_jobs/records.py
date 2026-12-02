@@ -485,6 +485,25 @@ def validate_required_context(value, base=None, require_test_fixture=False, chec
     return resolved
 
 
+# Input references have to use the worker-visible spelling, not the host path.
+_READ_INSTRUCTION = re.compile(r"\b(?:read|open|inspect|load|source|cat|follow|consult)\b", re.IGNORECASE)
+_ABSOLUTE_PATH = re.compile(r"(?<![\w:/])/(?:[A-Za-z0-9_.~-]+/)*[A-Za-z0-9_.~-]+")
+
+
+def validate_jail_task_inputs(task, context, jail_exports=None):
+    """Refuse explicit read instructions whose paths are not declared worker inputs."""
+    text(task, "jailed task")
+    visible = {jail_context_path(entry["path"], jail_exports) for entry in context}
+    for line in task.splitlines():
+        instruction = _READ_INSTRUCTION.search(line)
+        if instruction is None:
+            continue
+        for match in _ABSOLUTE_PATH.finditer(line, instruction.end()):
+            candidate = match.group().rstrip(".,")
+            if candidate not in visible:
+                invalid(f"worker input {candidate} is not a readable declared jail context path")
+
+
 def retry_override_record(value):
     fields(value, [], ["pi", "codex"], "retry_override")
     if not value:

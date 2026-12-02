@@ -12,6 +12,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Mapping, MutableMapping
 
+from .progress import track_progress
+
 from .codex_model import codex_model_pin, ready_for_prompt
 
 
@@ -434,6 +436,7 @@ class JobLifecycle:
     @staticmethod
     def _apply_observation(state: MutableMapping[str, Any], observation: Mapping[str, Any]) -> None:
         state["observed"] = dict(observation)
+        track_progress(state, observation)
         if observation.get("identity_verified") is False:
             state["settled"] = False
             _set_issue(state, observation.get("launch_issue") or "worker identity is unverified")
