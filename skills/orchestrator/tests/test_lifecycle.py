@@ -190,6 +190,64 @@ class LifecycleTest(unittest.TestCase):
         self.assertIsNone(resumed.state["issue"])
         self.assertTrue(resumed.state["admission_acquired"])
 
+    def test_verified_identity_clears_its_stale_diagnosis_and_allows_progress_timeout(self):
+        current = job()
+        current.update(phase="submitted", activity_seen=True, admission_acquired=True,
+                       admission_lease_id="current")
+        reducer = JobLifecycle()
+        unverified = reducer.step(current, {"state": "blocked", "identity_verified": False})
+        self.assertEqual(unverified.state["issue"], "worker identity is unverified")
+        working = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                   "progress_fingerprint": "a" * 64, "observed_at": 0}
+        recovered = reducer.step(unverified.state, working)
+        self.assertIsNone(recovered.state["issue"])
+        stalled = reducer.step(recovered.state, {**working, "observed_at": 301})
+        self.assertIn("progress timeout", stalled.state.get("issue") or "")
+        self.assertEqual(stalled.state["admission_lease_id"], "current")
+        self.assertTrue(stalled.state["admission_acquired"])
+        self.assertFalse(stalled.state["settled"])
+        self.assertEqual(stalled.effects, [])
+
+        # Earlier checkpoints could already have verified identity and a stale issue.
+        saved = {**recovered.state, "issue": "worker identity is unverified"}
+        restored = reducer.step(saved, {**working, "observed_at": 301})
+        self.assertIn("progress timeout", restored.state.get("issue") or "")
+
+    def test_observation_diagnosis_follows_current_launch_evidence(self):
+        current = job()
+        current.update(phase="submitted", activity_seen=True, admission_acquired=True)
+        reducer = JobLifecycle()
+        unverified = reducer.step(current, {
+            "state": "blocked", "identity_verified": False, "launch_issue": "Owned pane could not be verified.",
+        })
+        self.assertEqual(unverified.state["issue"], "Owned pane could not be verified.")
+        working = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                   "progress_fingerprint": "a" * 64, "observed_at": 0}
+        recovered = reducer.step(unverified.state, working)
+        self.assertIsNone(recovered.state["issue"])
+
+        # A verified identity can still have a specific observation diagnosis.
+        diagnostic = {**working, "launch_issue": "Worker needs coordinator input."}
+        waiting = reducer.step(unverified.state, diagnostic)
+        self.assertEqual(waiting.state["issue"], diagnostic["launch_issue"])
+        waiting = reducer.step(waiting.state, {**diagnostic, "observed_at": 301})
+        self.assertEqual(waiting.state["issue"], diagnostic["launch_issue"])
+        stalled = reducer.step(waiting.state, {**working, "observed_at": 302})
+        self.assertIn("progress timeout", stalled.state.get("issue") or "")
+
+    def test_verified_identity_preserves_a_separate_specific_issue(self):
+        current = job()
+        current.update(phase="submitted", activity_seen=True, admission_acquired=True,
+                       issue="Coordinator review is required.",
+                       observed={"state": "blocked", "identity_verified": False,
+                                 "launch_issue": "Owned pane could not be verified."})
+        working = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                   "progress_fingerprint": "a" * 64, "observed_at": 0}
+        reducer = JobLifecycle()
+        recovered = reducer.step(current, working)
+        stalled = reducer.step(recovered.state, {**working, "observed_at": 301})
+        self.assertEqual(stalled.state["issue"], "Coordinator review is required.")
+
     def test_progress_clock_is_owned_by_the_attempt(self):
         current = job()
         current.update(phase="submitted", activity_seen=True, admission_acquired=True,
