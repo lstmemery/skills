@@ -1,4 +1,5 @@
 import copy
+from datetime import datetime, timedelta, timezone
 import fcntl
 import json
 import os
@@ -23,7 +24,7 @@ from herdr_jobs.engine import Engine
 from herdr_jobs.cli import preview_runtime_argv
 from herdr_jobs.admission import AdmissionStore
 from herdr_jobs.store import CoordinatorCheckpointStore
-from herdr_jobs.transport import Deadline
+from herdr_jobs.transport import Deadline, NativeTransport
 from fake_host import FakeHost
 from support import isolate_admission_state
 from herdr_jobs.records import JobError, digest, encoded, prepare, run_lock
@@ -1639,20 +1640,97 @@ class JobsTest(unittest.TestCase):
         self.call("resume")
         self.assertEqual(self.state()["jobs"][0]["worker_disposition"], "cancelled")
 
-    def test_status_reports_silent_live_worker_without_releasing_its_slot(self):
-        observation = {"state": "working", "identity_verified": True, "prompt_verified": True,
-                       "progress_fingerprint": "a" * 64}
-        self.configure(observation=observation)
+    def test_codex_timer_does_not_prevent_timeout_or_release_the_worker_slot(self):
+        self.configure(jobs={"job0": "working"})
         self.call()
-        state = self.state()
-        job = state["jobs"][0]
-        entry = next(item for item in job["history"] if item.get("action") == "progress")
-        entry["observed_at"] = "2020-01-01T00:00:00+00:00"
-        (self.run / "state.json").write_bytes(encoded(state))
-        _, result = self.call("status")
-        self.assertIn("progress timeout", result["jobs"][0]["issue"])
-        self.assertTrue(self.state()["jobs"][0]["admission_acquired"])
-        self.assertEqual(AdmissionStore(self.admission_dir).status()["active_count"], 1)
+        admission = AdmissionStore(self.admission_dir)
+        deadline = Deadline(5)
+        transport = object.__new__(NativeTransport)
+        transport.herdr = "herdr"
+        transport.binding = {"paths": {
+            "agent_pane_id": ["result", "agent", "pane_id"],
+            "agent_kind": ["result", "agent", "agent"],
+            "agent_name": None,
+            "agent_state": ["result", "agent", "agent_status"],
+        }}
+        engine = Engine(self.run, transport, deadline, admission_store=admission)
+        engine.load()
+        job = engine.state["jobs"][0]
+        original_leases = admission.status()["leases"]
+        self.assertEqual([lease["lease_id"] for lease in original_leases], [job["admission_lease_id"]])
+        start = datetime(2026, 12, 2, tzinfo=timezone.utc)
+        agent = {"pane_id": job["pane_id"], "agent": "codex", "agent_status": "working"}
+        output = "Selected model is at capacity. Please try a different model."
+
+        def observe_at(seconds, timer):
+            snapshot = f"{output}\n{timer}\n\n› Ask Codex to do anything\n\n  GPT-6.1-Sol high · ~/work…\n"
+            moment = (start + timedelta(seconds=seconds)).isoformat()
+
+            def read(argv):
+                if argv[1:3] == ["pane", "read"]:
+                    return snapshot.encode()
+                self.assertEqual(argv[1:3], ["agent", "get"])
+                return json.dumps({"result": {"agent": agent}}).encode()
+
+            transport.raw = read
+            with patch("herdr_jobs.engine.now", return_value=moment):
+                engine.observe(job)
+            return engine.result()["jobs"][0]
+
+        self.assertIsNone(observe_at(0, "• Working (48s • esc to interrupt)")["issue"])
+        self.assertIsNone(observe_at(299, "⠼ Working (5m 47s • esc to int…")["issue"])
+        stalled = observe_at(301, "⠦ Working (5m 49s • esc to int…")
+        self.assertIn("progress timeout", stalled["issue"] or "")
+        stalled = observe_at(4500, "• Working (1h 15m 48s • esc to interrupt)")
+        self.assertIn("progress timeout", stalled["issue"] or "")
+        self.assertFalse(stalled["settled"])
+        self.assertTrue(stalled["admission_acquired"])
+        self.assertEqual(admission.status()["leases"], original_leases)
+
+        output += "\n• Ran the reproducibility check"
+        resumed = observe_at(4501, "• Working (1h 15m 49s • esc to interrupt)")
+        self.assertIsNone(resumed["issue"])
+        self.assertIsNone(observe_at(4800, "• Working (1h 20m 48s • esc to interrupt)")["issue"])
+        self.assertTrue(resumed["admission_acquired"])
+        self.assertEqual(admission.status()["leases"], original_leases)
+
+        FakeHost(self.fixture, deadline).receipt(job, "normal")
+        agent["agent_status"] = "done"
+        finished = observe_at(4801, "• Finished")
+        self.assertTrue(finished["settled"])
+        self.assertIsNotNone(finished["collection"])
+        self.assertEqual(admission.status()["leases"], [])
+
+    def test_progress_timeout_yields_to_prompt_and_pending_effect_diagnoses(self):
+        for pending in (None, {"action": "prompt", "started_at": "2020-01-01T00:00:00+00:00"}):
+            with self.subTest(pending=pending):
+                self.run = self.root / ("pending-effect" if pending else "unverified-prompt")
+                observation = {"state": "working", "identity_verified": True, "prompt_verified": False,
+                               "progress_fingerprint": "a" * 64}
+                self.configure(jobs={"job0": "unverified_working"}, observation=observation)
+                self.call()
+                state = self.state()
+                job = state["jobs"][0]
+                job["pending_effect"] = pending
+                entry = next(item for item in job["history"] if item.get("action") == "progress")
+                entry["observed_at"] = "2020-01-01T00:00:00+00:00"
+                (self.run / "state.json").write_bytes(encoded(state))
+
+                _, result = self.call("status")
+
+                self.assertIn("jobs", result, result)
+                observed = result["jobs"][0]
+                if pending:
+                    self.assertIn("effect delivery remains unproven", observed["issue"] or "")
+                    self.assertEqual(observed["issue_code"], "effect_delivery_unproven")
+                else:
+                    self.assertIn("prompt delivery is unverified", observed["issue"] or "")
+                    self.assertIsNone(observed["issue_code"])
+                self.assertTrue(observed["admission_acquired"])
+                checkpoint = CoordinatorCheckpointStore(self.run / "coordinator-checkpoints.jsonl").latest()
+                review = next(decision for decision in checkpoint["unresolved_decisions"]
+                              if decision["kind"] == "coordinator_review")
+                self.assertEqual(review["detail"], observed["issue"])
 
     def test_first_cancellation_accepts_verified_external_workspace_retirement_without_receipt(self):
         self.configure(jobs={"job0": "working"})

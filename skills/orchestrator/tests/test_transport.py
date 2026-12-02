@@ -253,6 +253,49 @@ class TransportTest(unittest.TestCase):
         observation = self.adapter.observe(self.job)
         self.assertEqual(observation["progress_fingerprint"], digest(b"Worker progress line"))
 
+    def test_progress_fingerprint_preserves_codex_status_shaped_transcript_lines(self):
+        self.agent["agent_status"] = "working"
+        self.job["phase"] = "submitted"
+        transcript = ("• Working ({}s • esc to interrupt)\n"
+                      "› Previous user prompt\n"
+                      "• Working (48s • esc to interrupt)\n\n"
+                      "› Ask Codex to do anything\n"
+                      "  GPT-6.1-Sol\n")
+        self.pane_output = transcript.format(15)
+        first = self.adapter.observe(self.job)["progress_fingerprint"]
+        self.pane_output = transcript.format(16)
+        self.assertNotEqual(first, self.adapter.observe(self.job)["progress_fingerprint"])
+
+        self.spec["route"]["mode"] = "command"
+        self.assertEqual(self.adapter.observe(self.job)["progress_fingerprint"],
+                         digest(self.pane_output.encode()))
+
+    def test_progress_fingerprint_preserves_an_echoed_codex_status_line(self):
+        self.agent["agent_status"] = "working"
+        self.job["phase"] = "submitted"
+        self.spec["task"] = "• Working (48s • esc to interrupt)"
+        self.pane_output = self.spec["task"] + "\n› Ask Codex to do anything"
+
+        observed = self.adapter.observe(self.job)
+
+        self.assertFalse(observed["prompt_verified"])
+        self.assertEqual(observed["progress_fingerprint"], digest(self.pane_output.encode()))
+
+    def test_working_claude_fingerprint_ignores_the_supported_working_spinner(self):
+        self.spec.update(kind="claude", route={"mode": "agent", "runtime": "claude-code"})
+        self.agent.update(agent="claude", agent_status="working")
+        self.job["phase"] = "submitted"
+        self.pane_output = "Validated fixture.\n✳ Working…"
+        first = self.adapter.observe(self.job)
+        self.pane_output = "Validated fixture.\n✴ Working…"
+        second = self.adapter.observe(self.job)
+        self.assertTrue(first["prompt_verified"])
+        self.assertTrue(second["prompt_verified"])
+        self.assertEqual(first["progress_fingerprint"], second["progress_fingerprint"])
+
+        self.pane_output = "Validated fixture and checked the output.\n✢ Working…"
+        self.assertNotEqual(first["progress_fingerprint"], self.adapter.observe(self.job)["progress_fingerprint"])
+
     def test_jail_preflight_resolves_installed_codex_wrapper(self):
         spec = self.prepared_jail_spec(None)
         self.adapter.binding["jail_export"] = {"verified": True, "host_root": str(self.root),

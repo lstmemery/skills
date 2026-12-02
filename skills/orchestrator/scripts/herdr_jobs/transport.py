@@ -26,6 +26,7 @@ from .local_lane import (check_preconditions as check_local_lane_preconditions,
                          local_lane_environment, sanitize_pane_environment)
 from .prompt import (PromptNotStarted, has_active_turn_status, pane_text_submit,
                      submit_and_verify)
+from .progress import pane_progress_output
 from .codex_model import (STATUS_LINE_OVERRIDE, codex_model_pin, ready_for_prompt, runtime_model_evidence,
                           startup_probe)
 from .codex_trust import trust_cwd
@@ -846,14 +847,17 @@ class NativeTransport:
             if dialog:
                 return {"state": "blocked", "identity_verified": False,
                         "prompt_verified": False, "launch_issue": dialog}
+        prompt_verified = agent_route and self.prompt_landed(job, state, output)
+        progress_runtime = job["spec"]["route"]["runtime"] if prompt_verified else None
+        progress_output = pane_progress_output(output, progress_runtime)
         observation = {"state": state, "identity_verified": True,
-                       "progress_fingerprint": digest(output.encode("utf-8"))}
+                       "progress_fingerprint": digest(progress_output.encode("utf-8"))}
         rate_limit = (rate_limit_from_output(output, runtime=job["spec"]["route"]["runtime"])
                       if agent_route else None)
-        if rate_limit is not None and not self.prompt_landed(job, state, output):
+        if rate_limit is not None and not prompt_verified:
             observation["rate_limit"] = rate_limit
         if agent_route:
-            observation["prompt_verified"] = self.prompt_landed(job, state, output)
+            observation["prompt_verified"] = prompt_verified
         pin = codex_model_pin(job)
         probing = pending and pending.get("codex_model_probe") is True
         if pin and (require_model or probing or (job.get("phase") == "ready" and not pending)):
