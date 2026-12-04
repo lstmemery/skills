@@ -18,8 +18,16 @@ runtime's delivery requirements. Deliver only the finished report.
 
 ## Jailed research delivery
 
-For the jailed report fact-check gate before PrivateBin/PDF delivery, follow the
-[deep-research delivery rule](../deep-research/SKILL.md#check-and-deliver).
+Before delivering a jailed or third-party report, the coordinator assigns a
+worker who did not write it to check every cited claim against its primary
+source. The checker corrects the report and rechecks each correction. Keep one
+record, `fact-check.md`, beside the corrected report. Identify the evidence for
+each claim and record what changed and the result of the recheck.
+
+The coordinator delivers the corrected report once the record is present,
+the evidence is complete, and every failed check is resolved. For a report the
+coordinator researched and checked directly inline, such as a single lookup,
+record that basis in the delivery results.
 
 ## Worker contract
 

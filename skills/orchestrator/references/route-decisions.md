@@ -93,7 +93,11 @@ The engine's state contains the job/attempt roster. Task telemetry includes a
 `launch` record with backend, decision, decision digest and lease ID. The guarded
 transport also writes `launch-evidence.json` before effects, including the exact
 resolved model, backend, lease and pane/agent identity. Worker acceptance and
-coordinator grading remain separate.
+coordinator grading remain separate. Before a consequential verdict, reopen the
+cited source or check the candidate against an acceptance criterion set before
+the worker produced its output. Keep acceptance tests and reference answers
+outside the worker's edit scope. Record the input, observed result, and any
+material gap in the coordinator's grade.
 
 - A capacity-queued job has no lease or pane. Resume retries admission for the
   same attempt; it does not create another worker record.
