@@ -63,6 +63,10 @@ All approved efforts were verified against the installed metadata. A read-only
 `pi auth check --provider opencode-go --json --no-refresh` reported `ready` on
 2026-11-12. This establishes credential availability, not successful inference,
 remaining quota, or OpenCode's exact served model version.
+When neither bundled nor configured metadata lists the exact model, the probe
+falls back to Pi's persisted catalog (`models-store.json` in the agent
+directory), whose entries come from Pi's remote catalog refresh; it parses the
+file read-only, matches provider and id exactly, and fails closed otherwise.
 
 When Matt cancels Go, set `pi_lane.enabled` to false in the policy. New opt-ins
 then hold; never change their provider automatically. Reconcile already-started

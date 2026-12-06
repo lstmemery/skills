@@ -514,6 +514,8 @@ class NativeTransport:
         argv = ["node", str(script), module.as_uri(), provider, model]
         if package_root is not None:
             argv += [package_root.as_uri() + "/", str(config_path)]
+        # Read-only fallback to Pi's persisted remote catalog; the probe parses it directly.
+        argv.append(f"--models-store={agent_dir / 'models-store.json'}")
         result = self.read(argv)
         if (not isinstance(result, dict) or result.get("provider") != provider or result.get("model") != model
                 or not isinstance(result.get("efforts"), list)
