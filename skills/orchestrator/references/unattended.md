@@ -412,6 +412,12 @@ commands, one-line reply). Build it from the ledger, not from worker prose:
    doc stated one item's status wrongly (F9). Also scan the compiled doc for
    secrets and account numbers. Upload only after every item matches and the
    scan is clean.
+   Then run `python3 /home/deadhand/agents/tools/doc-lint/doc_lint.py --mode document --delivery <doc>`.
+   An `error:` line (punctuation directly after a URL) blocks the upload: fix the
+   line and rerun. A `warning:` line (relative link destination, bare sibling
+   filename, `~/` path) does not block, but Matt counts each as a violation of the
+   absolute-path rule, so fix them too. The research-delivery wrapper repeats this
+   check, but a decision doc uploaded straight through PrivateBin bypasses it.
 
 ## Verify behavior of human-run procedures
 
