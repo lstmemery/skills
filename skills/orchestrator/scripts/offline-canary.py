@@ -4,6 +4,7 @@
 import argparse
 import ast
 from dataclasses import dataclass
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -11,7 +12,7 @@ import shutil
 import subprocess
 import tempfile
 
-from herdr_jobs.records import JobError, digest, encoded, load_json, now, text
+from herdr_jobs.records import JobError, digest, encoded, fields, now, parse_json, read_regular, text
 
 
 SKILLS_TESTS = "skills/orchestrator/tests"
@@ -19,6 +20,18 @@ AGENTS_TESTS = "tools/leak-guard"
 SOURCE_PATHS = {
     "skills": ("skills/orchestrator", "skills/code-review/scripts", "tests/compatibility"),
     "agents": (AGENTS_TESTS,),
+}
+FIXTURE_PATHS = {
+    "skills": (
+        f"{SKILLS_TESTS}/fixtures/**/*",
+        f"{SKILLS_TESTS}/driver.py", f"{SKILLS_TESTS}/fake_host.py", f"{SKILLS_TESTS}/support.py",
+        "skills/orchestrator/launch-policy.json", "skills/orchestrator/model-ladder.csv",
+        "tests/compatibility/*.py", "tests/compatibility/fixtures/**/*",
+    ),
+    "agents": (
+        f"{AGENTS_TESTS}/test*.py", f"{AGENTS_TESTS}/fake_*.py", f"{AGENTS_TESTS}/support.py",
+        f"{AGENTS_TESTS}/fixtures/**/*", f"{AGENTS_TESTS}/tests/**/*",
+    ),
 }
 GIT = "/usr/bin/git"
 GIT_ENV = {
@@ -33,6 +46,30 @@ GIT_ENV = {
 SIDES = ("baseline", "candidate")
 UNKNOWN = "unknown"
 TEST_TIMEOUT = 120
+TEST_IDS_MARKER = "\nCANARY_PASSED_TEST_IDS "
+TEST_RUNNER = """
+import json
+import sys
+import unittest
+
+class CaseResults(unittest.TextTestResult):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.passed_ids = []
+
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        self.passed_ids.append(test.id())
+
+suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[2:])
+result = unittest.TextTestRunner(verbosity=2, resultclass=CaseResults).run(suite)
+print(sys.argv[1] + json.dumps(result.passed_ids))
+sys.exit(0 if result.wasSuccessful() else 1)
+"""
+LAUNCH_FIELDS = (
+    "schema_version", "backend", "job_id", "attempt_id", "decision_sha256", "decision",
+    "resolved_model", "lease_id", "agent_name", "pane_id", "action", "observed_at",
+)
 
 
 @dataclass(frozen=True)
@@ -45,11 +82,32 @@ class Suite:
 
 SUITES = (
     Suite("bad_artifacts_1475", "skills", SKILLS_TESTS, (
-        "test_bad_artifacts.FakedReviewTest",
-        "test_bad_artifacts.ResultJsonTest",
-        "test_bad_artifacts.CandidateHeadTest",
-        "test_bad_artifacts.SilentDeathTest",
-        "test_bad_artifacts.CapabilityGapTest",
+        "test_bad_artifacts.FakedReviewTest.test_prose_only_review_is_rejected_for_missing_evidence_sidecar",
+        "test_bad_artifacts.FakedReviewTest.test_prose_with_sidecars_but_no_capture_of_real_shas_is_rejected",
+        "test_bad_artifacts.ResultJsonTest.test_missing_result_json_names_the_missing_file",
+        "test_bad_artifacts.ResultJsonTest.test_wrong_task_id_is_rejected",
+        "test_bad_artifacts.ResultJsonTest.test_wrong_assignment_revision_is_rejected",
+        "test_bad_artifacts.ResultJsonTest.test_the_matching_fixture_is_accepted",
+        "test_bad_artifacts.CandidateHeadTest.test_result_head_that_is_not_the_worktree_head_blocks_the_candidate",
+        "test_bad_artifacts.SilentDeathTest.test_rostered_worker_without_result_or_disposition_blocks_closeout",
+        "test_bad_artifacts.SilentDeathTest.test_finish_refuses_a_managed_job_whose_pane_ended_without_a_receipt",
+        "test_bad_artifacts.CapabilityGapTest.test_no_network_claim_without_logged_attempts_is_rejected",
+        "test_bad_artifacts.CapabilityGapTest.test_no_network_claim_with_one_attempt_is_still_rejected",
+        "test_bad_artifacts.CapabilityGapTest.test_two_failed_attempts_with_evidence_prove_the_claim",
+        "test_bad_artifacts.CapabilityGapTest.test_declared_gap_is_rejected_for_every_non_ready_outcome",
+        "test_bad_artifacts.CapabilityGapTest.test_passing_environment_note_in_a_partial_result_is_not_a_claim",
+        "test_bad_artifacts.CapabilityGapTest.test_declaration_variants_are_all_rejected_without_attempts",
+        "test_bad_artifacts.CapabilityGapTest.test_a_word_that_merely_starts_like_the_declaration_is_not_one",
+        "test_bad_artifacts.CapabilityGapTest.test_decision_with_no_network_calls_note_is_accepted",
+        "test_bad_artifacts.CapabilityGapTest.test_decision_worked_without_network_is_accepted",
+        "test_bad_artifacts.CapabilityGapTest.test_permission_denied_cannot_access_is_accepted",
+        "test_bad_artifacts.CapabilityGapTest.test_protected_path_unable_to_access_is_accepted",
+        "test_bad_artifacts.CapabilityGapTest.test_merge_conflict_could_not_resolve_is_accepted",
+        "test_bad_artifacts.CapabilityGapTest.test_spec_conflict_no_tools_may_is_accepted",
+        "test_bad_artifacts.CapabilityGapTest.test_protected_path_with_no_network_access_attempted_is_accepted",
+        "test_bad_artifacts.CapabilityGapTest.test_decision_with_no_network_access_needed_is_accepted",
+        "test_bad_artifacts.CapabilityGapTest.test_command_not_installed_stated_with_a_decision_is_accepted",
+        "test_bad_artifacts.CapabilityGapTest.test_blocked_decision_without_a_capability_claim_is_unaffected",
     )),
     Suite("guard_cli_boundary_1474", "agents", AGENTS_TESTS, (
         "test_boundary_recording.GuardCliBoundaryTests.test_normal_output_filters_marker_and_preserves_benign_content",
@@ -133,12 +191,27 @@ def snapshot(checkout, commit, destination, source_paths):
         position = end + 1
 
 
+def fixture_manifest(staged, repo):
+    modules = {
+        f"{suite.directory}/{target.split('.')[0]}.py"
+        for suite in SUITES if suite.repo == repo for target in suite.targets
+    }
+    paths = {path for pattern in (*FIXTURE_PATHS[repo], *modules)
+             for path in staged.glob(pattern) if path.is_file()}
+    return {
+        path.relative_to(staged).as_posix(): {
+            "sha256": digest(path.read_bytes()), "executable": bool(path.stat().st_mode & 0o100),
+        }
+        for path in sorted(paths)
+    }
+
+
 def available_targets(directory, targets):
     classes = {}
     available = []
     missing = []
     for target in targets:
-        module, class_name, *method = target.split(".")
+        module, class_name, method = target.split(".")
         if module not in classes:
             try:
                 tree = ast.parse((directory / f"{module}.py").read_bytes())
@@ -147,11 +220,11 @@ def available_targets(directory, targets):
             else:
                 classes[module] = {
                     node.name: {member.name for member in node.body
-                                if isinstance(member, ast.FunctionDef) and member.name.startswith("test")}
+                                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))}
                     for node in tree.body if isinstance(node, ast.ClassDef)
                 }
         methods = classes[module].get(class_name, set())
-        (available if methods and (not method or method[0] in methods) else missing).append(target)
+        (available if method in methods else missing).append(target)
     return available, missing
 
 
@@ -169,7 +242,7 @@ def sandbox(staged, directory, targets):
         "--setenv", "GIT_CONFIG_NOSYSTEM", "1", "--setenv", "GIT_CONFIG_GLOBAL", "/dev/null",
         "--setenv", "PYTHONPATH", "/source/skills/orchestrator/scripts",
         "--chdir", f"/source/{directory}", "--",
-        "/usr/bin/python3", "-B", "-s", "-m", "unittest", "-v", *targets,
+        "/usr/bin/python3", "-B", "-s", "-c", TEST_RUNNER, TEST_IDS_MARKER, *targets,
     ]
 
 
@@ -195,13 +268,24 @@ def run_suite(staged, suite):
                 "stderr": (error.stderr or b"").decode("utf-8", "replace")}
     lines = completed.stderr.splitlines()
     summary = next((line for line in reversed(lines) if re.fullmatch(r"Ran \d+ tests? in .*", line)), "")
+    stdout, marker, result_json = completed.stdout.rpartition(TEST_IDS_MARKER)
+    record.update(exit_code=completed.returncode, test_summary=summary,
+                  stdout=stdout if marker else completed.stdout, stderr=completed.stderr)
+    try:
+        passed_ids = json.loads(result_json)
+        if not isinstance(passed_ids, list) or not all(isinstance(case, str) for case in passed_ids):
+            raise ValueError("expected a list of passed test IDs")
+    except ValueError as error:
+        return {**record, "status": "error", "detail": f"unusable sandbox test result: {error}"}
+    record["passed_test_ids"] = passed_ids
     status = "failed"
     if not summary:
         status = "error"
     elif completed.returncode == 0 and re.match(r"Ran [1-9]\d* ", summary) and lines[-1] == "OK":
+        if sorted(passed_ids) != sorted(targets):
+            return {**record, "status": "error", "detail": "passed test IDs do not match pinned targets"}
         status = "missing" if missing else "passed"
-    return {**record, "status": status, "exit_code": completed.returncode, "test_summary": summary,
-            "stdout": completed.stdout, "stderr": completed.stderr}
+    return {**record, "status": status}
 
 
 def route_tuple(value):
@@ -221,23 +305,31 @@ def launch_record(path):
     if path is None:
         return {**result, "status": "not_supplied"}
     try:
-        evidence = load_json(path)
-        if not isinstance(evidence, dict) or evidence.get("schema_version") != 1:
+        source = read_regular(path)
+        evidence = fields(parse_json(source), LAUNCH_FIELDS, label="launch evidence")
+        if type(evidence["schema_version"]) is not int or evidence["schema_version"] != 1:
             raise ValueError("expected version 1 launch evidence")
+        if evidence["backend"] not in ("managed", "native"):
+            raise ValueError("launch backend must be managed or native")
+        provenance = {key: text(evidence[key], key, 200)
+                      for key in ("job_id", "attempt_id", "lease_id", "agent_name", "action", "observed_at")}
+        pane_id = evidence["pane_id"]
+        if pane_id is not None:
+            text(pane_id, "pane_id", 200)
+        if datetime.fromisoformat(provenance["observed_at"]).tzinfo is None:
+            raise ValueError("observed_at must include a timezone")
         decision = evidence["decision"]
         if evidence["decision_sha256"] != digest(encoded(decision)):
             raise ValueError("route decision digest mismatch")
         requested = route_tuple(decision["requested"])
         resolved = route_tuple(decision["resolved"])
         # The nested model is the coordinator selection. The top-level field is native discovery.
-        resolved["model"] = optional_identity(evidence.get("resolved_model"), "resolved_model")
-        job_id = text(evidence["job_id"], "job_id", 200)
-        attempt_id = text(evidence["attempt_id"], "attempt_id", 200)
-        if decision["job_id"] != job_id:
+        resolved["model"] = optional_identity(evidence["resolved_model"], "resolved_model")
+        if decision["job_id"] != provenance["job_id"]:
             raise ValueError("route decision job does not match launch evidence")
-        return {**result, "status": "recorded", "decision_sha256": evidence["decision_sha256"],
-                "requested": requested, "resolved": resolved,
-                "source": str(path), "job_id": job_id, "attempt_id": attempt_id}
+        return {**result, **provenance, "status": "recorded", "decision_sha256": evidence["decision_sha256"],
+                "requested": requested, "resolved": resolved, "backend": evidence["backend"], "pane_id": pane_id,
+                "source": str(path), "source_sha256": digest(source)}
     except (OSError, JobError, KeyError, TypeError, ValueError) as error:
         return {**result, "status": "error", "source": str(path), "detail": str(error)}
 
@@ -280,10 +372,12 @@ def main():
             staged = Path(temporary) / side
             for repo, paths in SOURCE_PATHS.items():
                 if (side, repo) in pins:
+                    record = report[side]["repositories"][repo]
                     try:
                         snapshot(*pins[side, repo], staged / repo, paths)
+                        record["fixture_inputs"] = fixture_manifest(staged / repo, repo)
                     except (OSError, ValueError, subprocess.SubprocessError) as error:
-                        report[side]["repositories"][repo]["error"] = str(error)
+                        record["error"] = str(error)
             for suite in SUITES:
                 record = report[side]["repositories"][suite.repo]
                 if "error" in record:
@@ -295,6 +389,19 @@ def main():
 
     comparisons = []
     offline_blockers = []
+    fixture_comparison = {}
+    for repo in SOURCE_PATHS:
+        baseline, candidate = (report[side]["repositories"][repo] for side in SIDES)
+        if "error" in baseline or "error" in candidate:
+            fixture_comparison[repo] = {"status": "unavailable"}
+            offline_blockers.append(f"{repo}: fixture input comparison unavailable")
+            continue
+        before = baseline["fixture_inputs"]
+        after = candidate["fixture_inputs"]
+        changed = [path for path in sorted(before.keys() | after.keys()) if before.get(path) != after.get(path)]
+        fixture_comparison[repo] = {"status": "different" if changed else "identical", "changed_paths": changed}
+        if changed:
+            offline_blockers.append(f"{repo}: fixture inputs differ")
     for baseline, candidate in zip(report["baseline"]["suites"], report["candidate"]["suites"], strict=True):
         name = baseline["suite"]
         statuses = {side: record["status"] for side, record in zip(SIDES, (baseline, candidate), strict=True)}
@@ -303,7 +410,7 @@ def main():
     for side in SIDES:
         if report[side]["launch"]["status"] == "error":
             offline_blockers.append(f"{side}: invalid launch evidence")
-    report.update(comparison=comparisons, offline_blockers=offline_blockers,
+    report.update(comparison=comparisons, fixture_comparison=fixture_comparison, offline_blockers=offline_blockers,
                   offline_gate="hold" if offline_blockers else "passed", rollout="hold",
                   rollout_blockers=[*offline_blockers, "provider-facing transcript boundary unmeasured",
                                     "clean model-mediated trials and low-impact job not run"])

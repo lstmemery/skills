@@ -36,13 +36,26 @@ inputs, and any staged, unstaged, or untracked changes are outside the test.
 | #1476 stall | Polling, progress fingerprints, current-attempt timing, and stalled or ambiguous observations |
 | #1476 slot release | Delayed and mismatched release receipts and preservation of the current reservation |
 
-Compare the per-suite status, executed and missing targets, and test output
-in the report. Exit 0 means both sides passed the offline fixtures. Exit 2 and
-`offline_gate: hold` flag a missing, skipped, failing, or unusable check or
-invalid supplied launch evidence. An older baseline may predate a fixture.
-Record that coverage gap and reproduce the needed check on the same baseline
-revision with a separately reviewed compatibility fixture before claiming a
-comparison. Keep the initial report with the supplemental evidence.
+The reviewed runner lists the exact case IDs for each suite. Compare the
+per-suite status, missing targets, and IDs reported by the test runner for
+passing cases. Each repository's `fixture_inputs` records content hashes and
+executable bits for the test modules and declared fixture dependencies.
+`fixture_comparison` lists files that differ between revisions. Review changes
+to fixture dependencies alongside the suite and add new dependencies to the
+runner's fixture paths.
+
+Exit 0 means both sides passed the pinned case IDs with identical fixture
+inputs. Exit 2 and `offline_gate: hold` flag missing, skipped, failing, or
+unexpected cases, different or unavailable fixture inputs, or invalid
+supplied launch evidence.
+
+If a historical baseline predates a fixture, retain the original hold report
+and review a compatibility fixture that uses the same inputs and acceptance
+criteria on both revisions. Stage that fixture separately against temporary
+snapshots of the original, unchanged revisions. Record both original commit
+IDs, the compatibility fixture's digest, the case IDs and outcomes, and the
+review that confirms equivalent coverage. Use that supplemental evidence to
+resolve the coverage gap for the rollout decision.
 
 The guard fixture measures guard process output and status. It leaves
 provider-facing serialization, streaming, tool retries, alternate executors,
@@ -64,10 +77,12 @@ fixed Pi tuple in `telemetry.route` and the requested tuple in
 each attempt on that lane. See [route decisions](route-decisions.md).
 
 For an already-recorded managed or native attempt, the optional
-`--baseline-launch-evidence` and `--candidate-launch-evidence` flags extract
-those fields from structured launcher JSON. The offline runner records
-`unknown` when a field lacks evidence. Use the attempt's existing launcher
-status `model_evidence` field when an eligible pinned Codex launch has runtime
+`--baseline-launch-evidence` and `--candidate-launch-evidence` flags validate
+a complete version 1 launcher record and retain the source SHA-256 and
+launch provenance. The writer allows explicit nulls for the discovered model
+and pane ID. The runner reports an unresolved model as `unknown`. Use the
+attempt's existing launcher status `model_evidence` field when an eligible
+pinned Codex launch has runtime
 confirmation. The normal launch record captures routing and discovery
 before effects. A universal post-launch serving model or provider identity
 is a coverage gap, especially when a backend can change behind a stable
