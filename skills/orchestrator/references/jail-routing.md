@@ -39,6 +39,45 @@ configuration untouched.
 Within the managed helper, a named non-jail runtime is honoured by
 re-issuing the job as `task_kind: ordinary`; a runtime override on the jail
 route itself is refused, never converted.
+## Briefing for downloads, images, and rendering
+
+Include the available jail tools in any brief that needs those capabilities.
+
+- Public egress via `curl` or Python `urllib`. Keep the jail's private-network
+  and host-access restrictions.
+- `python3` and pinned `uv`. Extras such as Pillow and PyMuPDF can be installed
+  in a writable workspace environment. EPUBs can be inspected as ZIP archives.
+- Typst 0.15.1 embeds JPG, PNG, SVG, and PDF and renders PNG. Pandoc 3.10.2 is
+  available for document conversion.
+- Pinned Playwright and matching Chromium headless shell. `render-html <file>`
+  renders local HTML offline to PNGs and a PDF under `<file-stem>-render/`.
+  Use print CSS for one page per slide and inspect outputs, errors, and logged
+  requests before marking a render check complete.
+- Pinned Camoufox with Xvfb. For a permitted public page that needs a browser,
+  `camoufox-fetch <url> --output-dir <new-dir> [--screenshot]` writes
+  `page.html`, `page.txt`, and `fetch.json`. Inspect the reported HTTP status
+  and page content even if the command exits zero. Respect access denials and
+  CAPTCHAs, including retailer bot-check pages under the shopping rules.
+
+Require two logged attempts before accepting a capability-gap claim unless a
+stop rule applies. Inspect whether review and verdict artifacts contain the
+requested evidence.
+
+## Direct jail launches
+
+Pass the brief as the prompt. The jail reads inputs under `/ctx`, so a prompt
+that points to `/work/<task>/BRIEF.md` will fail. In a fish launch script, use
+`set brief (cat BRIEF.md | string collect)` and pass `"$brief"` as a single
+prompt argument to the authorized jail command.
+
+In the brief, declare deliverables as flat files under `/work/out/<run-id>-*`.
+Have the worker write `/work/out/.runs/<run-id>/result.json` last, with
+`schema: 1` and an `artifacts` array of objects with `path` and `sha256`.
+Watch the worker's completion signal, the launcher's `jail-agent: outputs in`
+line, and the exported manifest. If the worker exits or the export appears
+without the declared manifest, investigate the missing output. Verify the
+manifest and file digests in the exported output before accepting the work.
+
 On a host Herdr session, launch jailed Codex research with the native route
 for the exact `jail-agent --harness codex exec --skip-git-repo-check`
 process as a pane command in its own workspace — the host `codex` binary is

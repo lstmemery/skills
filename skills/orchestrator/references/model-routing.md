@@ -29,6 +29,15 @@ covers complex implementation and diagnosis. Level 8 remains the existing
 ceiling. These are routing hypotheses to validate against acceptance checks,
 not guarantees inferred from model names or a composite benchmark.
 
+For Matt's network/router floor and hard host diagnosis or review default,
+apply the local authority named in [SKILL.md](../SKILL.md#authority). Opus 5.5
+at high effort maps to Herdr level 8. Its exact Astra fallback requires the
+evidence and approval below. When both routes are unavailable, a permitted
+`gpt-6.2-sol` xhigh deviation is a new level-7 assignment with its own
+admission checks and routing rationale. Consider Opus xhigh only for a
+specific unresolved check and only if the harness supports an authorized
+route for it. The ordinary ladder stops at level 8.
+
 Set `model_level` and record a per-task `routing_assessment` with task class,
 difficulty source/summary, and sufficiency reason for an unpinned starting
 choice above level 1. Initial selection needs no invented failure evidence;
@@ -230,8 +239,8 @@ The ladder applies only to ordinary host agents. Deep research keeps jailed
 Codex `gpt-6.2-astra` at xhigh effort and its independent source/claim check and
 privacy guard. The jail default must still be confirmed at admission; exact
 jail model discovery remains outside the managed adapter. Shopping keeps
-jailed Claude Opus 5.5 at xhigh effort via the host pane-command route; the
-Codex-only managed helper still refuses it. A named non-jail harness requires
+the jailed Claude host pane-command route; use [jail routing](jail-routing.md)
+for the current effort. The Codex-only managed helper still refuses it. A named non-jail harness requires
 an explicit ordinary assignment as documented in preferences. No host access
 from inside a jail is introduced. `jail-agent` keeps the existing defaults and
 `omp` harness identity.

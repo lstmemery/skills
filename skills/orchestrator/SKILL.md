@@ -1,13 +1,20 @@
 ---
 name: orchestrator
-description: Coordinate delegated coding, research, and everyday tasks across agent harnesses. Use for dispatch, supervision, human review handoff, resumption, or cleanup of delegated work.
+description: Coordinate delegated coding, research, and everyday work through managed harnesses, including dispatch, supervision, review handoff, resumption, and cleanup. Use Herdr in place of built-in Agent dispatch unless native subagents are explicitly requested.
 ---
 
 # Orchestrator
 
-Apply the current request, [Matt's preferences](PREFERENCES.md), and repository
-instructions. Preserve explicit harness/model/effort and permission boundaries.
-Own task acceptance; collected output still needs verification.
+## Authority
+
+Apply the current request and applicable repository instructions. In Matt's
+environment, read the local orchestration authority at
+`/home/deadhand/agents/docs/agents/orchestrator-authority.md` before routing or
+dispatch. Within the request and repository constraints, the local authority
+takes precedence over skill preferences and procedures for local routing
+defaults and permissions. Use [preferences](PREFERENCES.md) and the Herdr
+references for dispatch and admission. Preserve explicit pins and permission
+boundaries, and independently verify collected output.
 
 For independent Herdr jobs, read [managed jobs](references/managed-jobs.md) and
 use `scripts/herdr-jobs.py`. Before assignment, read [model routing](references/model-routing.md)
