@@ -114,6 +114,78 @@ class WorkerBriefCommandTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertIn("worker-brief declaration checked", process.stdout)
 
+    def test_matching_unit_steps_with_a_shell_comment_is_admitted(self):
+        content = render(self.record(), task="systemctl start backup.service # run backup\n", extra=(
+            "\n## Unit-steps listing\n\n```text\nunit-steps output v1\n"
+            "Unit steps: backup.service\nExecStart=/usr/bin/backup\n```\n"
+        ))
+        process = self.check(content, "--run-dir", str(self.run_dir))
+        self.assertEqual(process.returncode, 0, process.stderr)
+
+    def test_unrelated_prohibition_does_not_authorize_an_uninspected_start(self):
+        content = render(self.record(), task="Do not delete files, but systemctl start backup.service\n")
+        self.assert_rejected(content, "requires inspected steps", "--run-dir", str(self.run_dir))
+
+    def test_timer_action_requires_a_nonempty_steps_inspected_section(self):
+        for action in ("Run `systemctl --user enable --now backup.timer`.", "Enable the backup.timer unit."):
+            with self.subTest(action=action):
+                content = render(self.record(), task=action + "\n")
+                self.assert_rejected(content + "\n## Steps inspected:\n\n## Output\nReport the result.\n",
+                                     "requires inspected steps", "--run-dir", str(self.run_dir))
+                process = self.check(content + "\n## Steps inspected:\n\n"
+                                     "- backup.timer schedules backup.service daily.\n"
+                                     "- backup.service runs /usr/bin/backup.\n",
+                                     "--run-dir", str(self.run_dir))
+                self.assertEqual(process.returncode, 0, process.stderr)
+
+    def test_script_execution_requires_its_own_inspected_steps(self):
+        listing = "\nunit-steps output v1\nUnit steps: backup.service\nExecStart=/usr/bin/backup\n"
+        for task in ("Run `./backup.sh`.", "Execute `python3 -B tools/digest.py --dry-run`.",
+                     "```bash\nbash /tmp/backup.sh\n```", "Run the backup script."):
+            with self.subTest(task=task):
+                content = render(self.record(), task=task + "\n", extra=listing)
+                self.assert_rejected(content, "script execution requires inspected steps",
+                                     "--run-dir", str(self.run_dir))
+                process = self.check(content + "\n**Steps inspected:** the script reads the local fixture.\n",
+                                     "--run-dir", str(self.run_dir))
+                self.assertEqual(process.returncode, 0, process.stderr)
+
+    def test_command_in_structured_objective_requires_inspection(self):
+        content = render(self.record(objective="Restart the backup.service unit."))
+        self.assert_rejected(content, "objective: systemd unit action requires inspected steps",
+                             "--run-dir", str(self.run_dir))
+
+    def test_unit_steps_output_can_cover_a_directly_invoked_script(self):
+        content = render(self.record(), task="Run `/srv/backup.sh`.\n", extra=(
+            "\n```text\nunit-steps output v1\nUnit steps: backup.service\n"
+            "ExecStart=/srv/backup.sh\n  Script /srv/backup.sh:\n    1: /usr/bin/backup\n```\n"
+        ))
+        process = self.check(content, "--run-dir", str(self.run_dir))
+        self.assertEqual(process.returncode, 0, process.stderr)
+
+    def test_unit_steps_output_must_cover_each_requested_unit(self):
+        content = render(self.record(), task="```sh\nsystemctl --user restart \\\n backup.service cleanup.service\n```\n")
+        backup = "unit-steps output v1\nUnit steps: backup.service\nExecStart=/usr/bin/backup\n"
+        cleanup = "unit-steps output v1\nUnit steps: cleanup.service\n"
+        self.assert_rejected(content + f"\n```text\n{backup}{cleanup}```\n",
+                             "requires inspected steps", "--run-dir", str(self.run_dir))
+        process = self.check(content + f"\n```text\n{backup}{cleanup}ExecStart=/usr/bin/cleanup\n```\n",
+                             "--run-dir", str(self.run_dir))
+        self.assertEqual(process.returncode, 0, process.stderr)
+
+    def test_mentions_prohibitions_and_read_only_commands_need_no_listing(self):
+        content = render(self.record(), task=(
+            "Document `systemctl start backup.service` as the service's manual command.\n"
+            "Systemd can start the backup service on demand.\n"
+            "Never run `systemctl --user restart backup.service`.\n"
+            "Run `systemctl --user status backup.service`.\n"
+            "Run `systemctl cat backup.service # restart is forbidden`.\n"
+            "Run `bash -n ./backup.sh`.\n"
+            "```text\nsystemctl start backup.service\n```\n"
+        ))
+        process = self.check(content, "--run-dir", str(self.run_dir))
+        self.assertEqual(process.returncode, 0, process.stderr)
+
     def test_worker_brief_check_requires_an_assignment_authority(self):
         # A copied identity has nothing to be compared with, so it is never BRIEF OK.
         bundle = self.root / "bundle"
@@ -406,6 +478,10 @@ class WorkerBriefLaunchTest(unittest.TestCase):
                     self.assertFalse(self.run.exists())
                     self.assertFalse((self.root / "events.json").exists())
 
+    def test_prose_start_without_inspected_steps_is_refused_before_launch(self):
+        self.assert_refused("Run `systemctl --user start backup.service`.\n",
+                            "requires inspected steps")
+
     def test_valid_declared_brief_launches(self):
         self.use_brief(render(self.record()), **self.identity())
         for operation in ("run", "add"):
@@ -542,7 +618,8 @@ class WorkerBriefLaunchTest(unittest.TestCase):
         )
         for first, second in pairs:
             with self.subTest(first=first, second=second):
-                self.use_brief(render(self.record(), task=first + "\n" + second + "\n"),
+                self.use_brief(render(self.record(), task=first + "\n" + second + "\n",
+                                      extra="\nSteps inspected: each fixture script reads input.txt and prints its label.\n"),
                                **self.identity(), structured_brief=True)
                 code, result = self.call(preview=True)
                 self.assertEqual(code, 0, result)

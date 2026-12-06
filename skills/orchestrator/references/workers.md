@@ -74,6 +74,21 @@ side is right.
   makes that choice explicit; it cannot disable validation of a JSON declaration
   that is present in the task. The generated managed prompt supplies the output
   contract, so a short literal task needs no duplicated JSON block.
+- **Inspected steps.** Structured direct briefs and managed or native task
+  files must include inspected steps when they authorize starting, restarting,
+  or enabling a systemd unit or timer or running a script. Paste the output
+  from `python3 /home/deadhand/agents/tools/unit-steps/unit-steps.py [--user] UNIT`
+  with its `unit-steps output v1` marker, matching `Unit steps:` header, and
+  the listed steps for each target. Review the output before sharing it. For
+  a timer, list what it schedules and what the triggered service runs in a
+  `steps inspected:` section. Use that section for any other target the helper
+  output does not cover, including a standalone script. Include the actual
+  steps in the section. The check recognizes explicit instructions and common
+  command forms in prose and shell fences. Put commands shown only as examples
+  in `text` fences. Read-only `systemctl` commands and ordinary references to
+  systemd do not require a listing. The check validates the listing's shape
+  and matching targets. The coordinator verifies the substance of the listed
+  steps before launch.
 - **Direct launches.** Run
   `python3 scripts/worker-records.py check-brief --worker-brief --run-dir "$RUN_DIR" [--manifest MANIFEST.json --job-id JOB_ID] BRIEF.md`.
   `--worker-brief` needs an assignment authority: `--run-dir`, or

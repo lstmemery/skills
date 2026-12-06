@@ -11,6 +11,7 @@ duplicated instructions. Ambiguity is a failure, never a guess.
 import json
 from pathlib import Path
 import re
+import shlex
 
 from .records import (DEFAULT_PROTECTED_PATHS, WORKER_MODES, is_branch_name, is_commit_id,
                       paths_overlap)
@@ -65,6 +66,38 @@ DUPLICATE_LINE_MINIMUM = 40
 MARKDOWN_PREFIX = re.compile(r"^ {0,3}(?:>[ \t]?|(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)")
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 INLINE_EMPHASIS = re.compile(r"(?<!\w)(\*+|_+)(?=\S)(.+?)(?<=\S)\1(?!\w)")
+PROSE_BOUNDARY = re.compile(INLINE_CODE.pattern + r"|(?P<boundary>[,.;]\s+(?:but|then)\s+)", re.IGNORECASE)
+INSTRUCTION_PREFIX = re.compile(r"^(?:(?:please|then|you (?:may|must|are authorized to))\s+)*", re.IGNORECASE)
+EXECUTION_PREFIX = re.compile(r"^(?:run|execute|invoke)(?:\s+|:\s*)", re.IGNORECASE)
+SCRIPT_INSTRUCTION = re.compile(r"^(?:the|a|this)\s+(?:[\w-]+\s+)*script\b", re.IGNORECASE)
+SCRIPT_INTERPRETER = re.compile(r"(?:ba|da|z|fi|k)?sh|python(?:[23](?:\.\d+)?)?|perl|ruby|node|source|\.")
+SCRIPT_SUFFIXES = frozenset((".sh", ".bash", ".zsh", ".fish", ".py", ".pl", ".rb", ".js", ".mjs"))
+SHELL_FENCES = frozenset(("", "bash", "sh", "shell", "zsh", "fish", "console"))
+SHELL_SEPARATORS = frozenset((";", "&&", "||", "|", "&"))
+SYSTEMCTL_ACTIONS = frozenset(("start", "restart", "enable"))
+SYSTEMCTL_OPTIONS_WITH_VALUES = frozenset((
+    "-H", "--host", "-M", "--machine", "-p", "--property", "-t", "--type", "--state",
+    "--root", "--image", "--job-mode",
+))
+UNIT_NAME = re.compile(r"[A-Za-z0-9_.@:\\-]+")
+UNIT_SUFFIXES = frozenset((
+    "automount", "device", "mount", "path", "scope", "service", "slice", "socket", "swap", "target", "timer",
+))
+UNIT_INSTRUCTION = re.compile(
+    r"^(?:start|restart|enable)\s+(?:the\s+)?(?:systemd\s+)?(?:"
+    r"(?P<unit>[\w.@:-]+\.(?:" + "|".join(sorted(UNIT_SUFFIXES)) + r"))(?=[\s.,;]|$)"
+    r"|(?:(?:\w[\w@.-]*)\s+)?(?:service|unit|timer)(?=\s*(?:[.,;]|$)))",
+    re.IGNORECASE,
+)
+UNIT_STEPS_MARKER = "unit-steps output v1"
+UNIT_STEPS_HEADER = re.compile(r"Unit steps: (\S+)")
+EXEC_STEP = re.compile(r"Exec(?:Condition|Start(?:Pre|Post)?|Reload|Stop(?:Post)?)\s*=\s*\S")
+SCRIPT_HEADER = re.compile(r"Script (/.*):")
+SCRIPT_STEP = re.compile(r"[0-9]+:\s*\S")
+STEPS_INSPECTED = re.compile(r"steps inspected\s*:\s*(.*)", re.IGNORECASE)
+INSPECTION_REQUIRED = (
+    "requires inspected steps; paste matching unit-steps output or add a 'steps inspected:' section"
+)
 
 
 def _markdown_line(line, *, inline=True):
@@ -89,10 +122,12 @@ class BriefLines:
     """
 
     def __init__(self, content):
+        self.source = content
         self.declarations = []
         self.declaration_errors = []
         self.prose = []
         self.other_fenced = []
+        self.shell_fences = []
         fence = None
         for number, line in enumerate(content.splitlines(), 1):
             structural_line = _markdown_line(line, inline=False)
@@ -131,6 +166,8 @@ class BriefLines:
                                       "text": "\n".join(line for _, line in fence["body"])})
         else:
             self.other_fenced.extend(fence["body"])
+            if fence["info"] in SHELL_FENCES:
+                self.shell_fences.append(fence["body"])
 
 
 def _unique_object(pairs):
@@ -378,9 +415,212 @@ def assignment_issues(declaration, assignment):
     return issues
 
 
+def _unit_name(argument):
+    name = Path(argument).name
+    if not UNIT_NAME.fullmatch(name):
+        return None
+    return name if name.rpartition(".")[2] in UNIT_SUFFIXES else name + ".service"
+
+
+def _listed_steps(lines):
+    units, scripts = set(), set()
+    for block in (lines.prose, lines.other_fenced):
+        previous_number, previous_line = 0, ""
+        unit = script = None
+        for number, raw in block:
+            line = raw.strip()
+            if number != previous_number + 1 or not line or HEADING.match(line) or line == UNIT_STEPS_MARKER:
+                unit = script = None
+            elif previous_line == UNIT_STEPS_MARKER and (header := UNIT_STEPS_HEADER.fullmatch(line)):
+                unit = _unit_name(header[1])
+            elif unit:
+                if EXEC_STEP.match(line):
+                    units.add(unit)
+                    script = None
+                elif header := SCRIPT_HEADER.fullmatch(line):
+                    script = header[1]
+                elif script and SCRIPT_STEP.match(line):
+                    scripts.add(script)
+                    script = None
+            previous_number, previous_line = number, line
+    return units, scripts
+
+
+def _manual_steps_present(lines):
+    body = sorted(lines.prose + lines.other_fenced)
+    for number, raw in lines.prose:
+        line = _markdown_line(raw).strip()
+        heading = HEADING.match(line)
+        label = heading[2] if heading else line
+        match = STEPS_INSPECTED.fullmatch(label)
+        if not match and not (heading and label.lower() == "steps inspected"):
+            continue
+        if match and match[1]:
+            return True
+        for next_number, raw_step in body:
+            if next_number <= number:
+                continue
+            step = _markdown_line(raw_step).strip()
+            if step:
+                if not HEADING.match(step):
+                    return True
+                break
+    return False
+
+
+def _systemctl_units(arguments):
+    if "--help" in arguments or "-h" in arguments or "--version" in arguments:
+        return set()
+    operands = iter(arguments)
+    positional = []
+    for word in operands:
+        if word in SYSTEMCTL_OPTIONS_WITH_VALUES:
+            next(operands, None)
+        elif not word.startswith("-"):
+            positional.append(word)
+    if len(positional) > 1 and positional[0] in SYSTEMCTL_ACTIONS:
+        return {_unit_name(word.rstrip(".,")) for word in positional[1:]}
+    return set()
+
+
+def _script_path(program, arguments, explicit):
+    path = Path(program)
+    if program.startswith(("./", "../")) or (
+            explicit and (path.suffix in SCRIPT_SUFFIXES or "scripts" in path.parts[:-1])):
+        return program
+    if not SCRIPT_INTERPRETER.fullmatch(Path(program).name):
+        return None
+    for word in arguments:
+        if word in ("-c", "-m", "-n", "--noexec", "-"):
+            return None
+        if not word.startswith("-"):
+            return word if explicit or "/" in word or Path(word).suffix in SCRIPT_SUFFIXES else None
+    return None
+
+
+def _command_groups(text):
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split = True
+    words = []
+    for word in lexer:
+        if word in SHELL_SEPARATORS:
+            if words:
+                yield words
+            words = []
+        else:
+            words.append(word)
+    if words:
+        yield words
+
+
+def _prose_clauses(line):
+    start = 0
+    for match in PROSE_BOUNDARY.finditer(line):
+        if match["boundary"]:
+            yield line[start:match.start()]
+            start = match.end()
+    yield line[start:]
+
+
+def _line_actions(line, *, shell=False):
+    if shell:
+        clauses = [line.strip().removeprefix("$ ")]
+    else:
+        if line.lstrip().startswith((">", "#")):
+            return
+        clauses = _prose_clauses(_markdown_line(line, inline=False).strip())
+    for clause in clauses:
+        text = INSTRUCTION_PREFIX.sub("", clause, count=1)
+        verb = EXECUTION_PREFIX.match(text)
+        if verb:
+            text = text[verb.end():]
+            if SCRIPT_INSTRUCTION.match(text):
+                yield "script execution", {None}
+                continue
+        if code := INLINE_CODE.match(text):
+            if not verb and text[code.end():].strip() not in ("", "."):
+                continue
+            text = code[2]
+        if not shell and (unit := UNIT_INSTRUCTION.match(_markdown_line(text))):
+            yield "systemd unit action", {unit["unit"]}
+            continue
+        try:
+            for program, *arguments in _command_groups(text):
+                if Path(program).name == "sudo" and arguments:
+                    program, *arguments = arguments
+                if Path(program).name == "systemctl":
+                    if units := _systemctl_units(arguments):
+                        yield "systemctl action", units
+                elif script := _script_path(program, arguments, shell or verb is not None or code is not None):
+                    yield "script execution", {script}
+        except ValueError:
+            # An unclosed shell quote does not describe a complete invocation.
+            continue
+
+
+def _logical_lines(block):
+    pending = ""
+    previous = 0
+    for number, line in block:
+        if not pending or number != previous + 1:
+            start, pending = number, ""
+        text = pending + line.strip()
+        if text.endswith("\\"):
+            pending = text[:-1] + " "
+        else:
+            yield start, text
+            pending = ""
+        previous = number
+
+
+def _generated_result_contract(lines):
+    marker = "## Worker result record (generated by `worker-records.py schema --format md`)"
+    if marker not in lines.source:
+        return range(0)
+    # Deferred for worker_records.py -> worker_brief.py -> worker_records.py.
+    from .worker_records import result_schema_markdown
+
+    schema = result_schema_markdown().rstrip()
+    if not schema.startswith(marker) or (offset := lines.source.find(schema)) == -1:
+        return range(0)
+    start = lines.source.count("\n", 0, offset) + 1
+    return range(start, start + schema.count("\n") + 1)
+
+
+def _instruction_lines(lines, declaration):
+    contract = _generated_result_contract(lines)
+    for number, line in _logical_lines(lines.prose):
+        if number not in contract:
+            yield f"line {number}", line, False
+    for body in lines.shell_fences:
+        for number, line in _logical_lines(body):
+            if number not in contract:
+                yield f"line {number}", line, True
+    if declaration is not None:
+        for field in ("objective", "authority", "recovery", "stop_rules"):
+            for _, line in _logical_lines(enumerate(declaration[field].splitlines(), 1)):
+                yield field, line, False
+        for index, check in enumerate(declaration["done_checks"]):
+            for _, line in _logical_lines(enumerate(check.splitlines(), 1)):
+                yield f"done_checks[{index}]", line, False
+
+
+def _side_effect_issues(lines, declaration=None):
+    if _manual_steps_present(lines):
+        return []
+    units, scripts = _listed_steps(lines)
+    for location, line, shell in _instruction_lines(lines, declaration):
+        for action, targets in _line_actions(line, shell=shell):
+            listed = scripts if action == "script execution" else units
+            if targets - listed:
+                return [f"{location}: {action} {INSPECTION_REQUIRED}"]
+    return []
+
+
 def brief_issues(content, assignment=None):
     """Parse a brief and, when given, compare it with its assignment record."""
     declaration, issues = parse(content)
+    issues.extend(_side_effect_issues(BriefLines(content), declaration))
     if declaration is not None and assignment is not None:
         issues.extend(assignment_issues(declaration, assignment))
     return declaration, issues
@@ -411,17 +651,14 @@ def requires_declaration(job):
 
 
 def job_brief_errors(job):
-    """Launch-boundary check: a structured brief must match its manifest job.
-
-    Legacy prose tasks on assignments that do not require a declaration are
-    exempt; see "Pre-launch brief validation" in references/workers.md.
-    """
+    """Check inspected steps and match any structured declaration to the job."""
     if "review_of" in job:
         return []
     required = requires_declaration(job)
-    if not required and not is_structured_brief(job.get("task", "")):
-        return []
-    declaration, issues = brief_issues(job.get("task", ""), assignment_from_job(job))
+    content = job.get("task", "")
+    if not required and not is_structured_brief(content):
+        return _side_effect_issues(BriefLines(content))
+    declaration, issues = brief_issues(content, assignment_from_job(job))
     if declaration is None and required:
         issues.append("the assignment requires a structured brief (structured_brief=true); "
                       "prose task text cannot satisfy it")
