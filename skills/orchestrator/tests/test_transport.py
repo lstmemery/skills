@@ -157,14 +157,25 @@ class TransportTest(unittest.TestCase):
             return b'{"result":{"move_result":{"pane":{"pane_id":"moved:1"},"created_workspace":{"workspace_id":"workspace:1"}}}}'
         return b'{"result":{}}'
 
+    @staticmethod
+    def jail_task(prose="A task for the jailed worker.", **groups):
+        inventory = {"schema": 1, "artifact_paths": ["report.md"],
+                     "production_inputs": ["/work/source-input.md"],
+                     "test_inputs": ["/work/acceptance_test.md"],
+                     "fixture_inputs": ["/work/fixture-input.json"], "prior_inputs": []}
+        inventory.update(groups)
+        return f"{prose}\n\n```json jail-preflight\n{json.dumps(inventory, indent=2)}\n```\n"
+
     def prepared_jail_spec(self, task_class):
-        (self.root / "task.md").write_text("A task for the jailed worker.")
+        (self.root / "task.md").write_text(self.jail_task())
+        (self.root / "source-input.md").write_text("Jail source input.")
         (self.root / "acceptance_test.md").write_text("Jail acceptance test.")
         (self.root / "fixture-input.json").write_text('{"fixture": true}\n')
         job = {"job_id": "j1", "name": "fixture", "task_kind": "deep_research",
                "task_file": "task.md", "cwd": ".", "output_expectation": "answer",
                "writes_repository": False,
                "required_context": [
+                   {"path": "source-input.md", "kind": "source", "purpose": "Source input."},
                    {"path": "acceptance_test.md", "kind": "test", "purpose": "Acceptance test."},
                    {"path": "fixture-input.json", "kind": "fixture", "purpose": "Input fixture."},
                ]}
@@ -217,35 +228,42 @@ class TransportTest(unittest.TestCase):
         with self.assertRaisesRegex(JobError, "export has not been bound"):
             self.adapter.preflight({"jobs": [self.spec]})
 
-    def test_jail_preflight_refuses_an_unreadable_worker_path_named_in_brief(self):
+    def jail_preflight(self, task):
         spec = self.prepared_jail_spec(None)
-        spec["task"] = "Follow the brief at /work/missing-brief.md before starting."
+        spec["task"] = task
         self.adapter.binding["jail_export"] = {"verified": True, "host_root": str(self.root),
                                                 "worker_root": "/work"}
         with patch("herdr_jobs.transport.shutil.which", return_value="/usr/bin/codex-jail-agent"):
-            with self.assertRaisesRegex(JobError, "worker.*input"):
-                self.adapter.preflight({"jobs": [spec]})
+            return self.adapter.preflight({"jobs": [spec]})
+
+    def test_jail_preflight_refuses_an_unreadable_worker_path_named_in_brief(self):
+        task = self.jail_task("The brief is at /work/missing-brief.md.",
+                              production_inputs=["/work/missing-brief.md"])
+        with self.assertRaisesRegex(JobError, "worker input /work/missing-brief.md is not"):
+            self.jail_preflight(task)
         self.assertFalse(any(call[:3] == ["herdr", "pane", "split"] for call in self.calls))
 
     def test_jail_preflight_accepts_declared_worker_input_and_rejects_host_spelling(self):
-        spec = self.prepared_jail_spec(None)
-        spec["task"] = "Read /work/acceptance_test.md before starting."
-        self.adapter.binding["jail_export"] = {"verified": True, "host_root": str(self.root),
-                                                "worker_root": "/work"}
-        with patch("herdr_jobs.transport.shutil.which", return_value="/usr/bin/codex-jail-agent"):
-            self.adapter.preflight({"jobs": [spec]})
-            spec["task"] = f"Read {self.root / 'acceptance_test.md'} before starting."
-            with self.assertRaisesRegex(JobError, "worker.*input"):
-                self.adapter.preflight({"jobs": [spec]})
+        self.jail_preflight(self.jail_task("Read /work/acceptance_test.md before starting."))
+        host_spelling = str(self.root / "acceptance_test.md")
+        with self.assertRaisesRegex(JobError, "worker.*input"):
+            self.jail_preflight(self.jail_task("Read the test first.", test_inputs=[host_spelling]))
 
-    def test_jail_preflight_checks_each_input_in_a_single_instruction(self):
-        spec = self.prepared_jail_spec(None)
-        spec["task"] = "Read /work/acceptance_test.md and /work/missing.md."
-        self.adapter.binding["jail_export"] = {"verified": True, "host_root": str(self.root),
-                                                "worker_root": "/work"}
-        with patch("herdr_jobs.transport.shutil.which", return_value="/usr/bin/codex-jail-agent"):
-            with self.assertRaisesRegex(JobError, "worker.*input"):
-                self.adapter.preflight({"jobs": [spec]})
+    def test_jail_preflight_checks_each_input_in_an_inventory_group(self):
+        task = self.jail_task("Read the tests.",
+                              test_inputs=["/work/acceptance_test.md", "/work/missing.md"])
+        with self.assertRaisesRegex(JobError, "worker input /work/missing.md is not"):
+            self.jail_preflight(task)
+
+    def test_jail_preflight_refuses_a_task_without_an_input_inventory(self):
+        with self.assertRaisesRegex(JobError, "needs a valid worker input inventory.*jail-preflight"):
+            self.jail_preflight("Read /work/acceptance_test.md before starting.")
+        self.assertFalse(any(call[:3] == ["herdr", "pane", "split"] for call in self.calls))
+
+    def test_jail_preflight_does_not_scan_prose_for_paths(self):
+        prose = ("The bundle is read-only on /ctx; write only under /work.\n"
+                 "Do not read /etc/shadow.\nRead ./notes.md and ~/notes.md if present.")
+        self.jail_preflight(self.jail_task(prose))
 
     def test_working_observation_includes_fingerprint_of_visible_pane(self):
         self.agent.update(agent_status="working", pane_id="moved:1", agent="codex", name="c9-fixture")

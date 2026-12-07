@@ -12,6 +12,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
+from . import jail_brief
 from .edit_scope import brief_contract_errors
 
 
@@ -485,23 +486,28 @@ def validate_required_context(value, base=None, require_test_fixture=False, chec
     return resolved
 
 
-# Input references have to use the worker-visible spelling, not the host path.
-_READ_INSTRUCTION = re.compile(r"\b(?:read|open|inspect|load|source|cat|follow|consult)\b", re.IGNORECASE)
-_ABSOLUTE_PATH = re.compile(r"(?<![\w:/])/(?:[A-Za-z0-9_.~-]+/)*[A-Za-z0-9_.~-]+")
+# Worker inputs are checked from the brief's machine-readable inventory, not its
+# prose: free-text scanning both refused readable paths and missed unnamed ones.
+# Bundle-relative inventory entries resolve under the build/ctx -> /ctx mount in
+# JAIL_CONTEXT_EXPORTS.
+JAIL_BUNDLE_ROOT = "/ctx"
 
 
 def validate_jail_task_inputs(task, context, jail_exports=None):
-    """Refuse explicit read instructions whose paths are not declared worker inputs."""
+    """Refuse a jailed task whose jail-preflight inventory names an undeclared input."""
     text(task, "jailed task")
+    inputs, issues = jail_brief.inventory_inputs(task)
+    if issues:
+        invalid("jailed task needs a valid worker input inventory: " + "; ".join(issues)
+                + " (list every file the worker reads; see templates/jail-task-brief.md)")
     visible = {jail_context_path(entry["path"], jail_exports) for entry in context}
-    for line in task.splitlines():
-        instruction = _READ_INSTRUCTION.search(line)
-        if instruction is None:
-            continue
-        for match in _ABSOLUTE_PATH.finditer(line, instruction.end()):
-            candidate = match.group().rstrip(".,")
-            if candidate not in visible:
-                invalid(f"worker input {candidate} is not a readable declared jail context path")
+    for label, entry in inputs:
+        path = jail_brief.worker_input_path(entry, JAIL_BUNDLE_ROOT)
+        if path is None:
+            invalid(f"invalid {label} input path {entry!r}: expected a bundle-relative file path "
+                    "or an absolute worker-visible file path")
+        if path not in visible:
+            invalid(f"worker input {path} is not a readable declared jail context path")
 
 
 def retry_override_record(value):

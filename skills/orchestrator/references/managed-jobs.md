@@ -433,12 +433,19 @@ to the protected list automatically, and a declared `editable_paths` entry
 that overlaps any protected path is rejected before launch. Jailed jobs must
 also provide `required_context` entries with at least one test and one fixture;
 the helper resolves and checks each entry before the jail launcher runs, and
-the launcher repeats that check from its launch request. The task is sent inline.
-Explicit read/open/inspect/load/source/cat/follow/consult instructions naming
-absolute paths must use a declared worker-visible context path; the preflight
-rejects an undeclared path. This check is not a general natural-language parser:
-list every input in `required_context` and check the rendered brief for any
-other references before dispatch.
+the launcher repeats that check from its launch request. The task is sent inline
+and must carry exactly one `json jail-preflight` inventory block from the
+[jailed-task brief template](../templates/jail-task-brief.md) listing every
+file the worker reads. Launch preflight refuses a jailed task with no inventory,
+or with an invalid one, as `invalid_input` before any jail effect; there is no
+fallback to scanning prose. Each production, test, fixture, and prior input
+must be a declared `required_context` path as the worker sees it: a
+bundle-relative entry resolves under `/ctx`, and an absolute entry is taken as
+a worker-visible path such as `/work/brief.md`. An undeclared, host-spelled, or
+directory entry is refused. Prose is not parsed, so wording such as "read-only
+on /ctx" or "do not read /etc/shadow" never causes a refusal, and a path named
+only in prose is not checked: put it in the inventory. The staged-bundle
+`check-brief --jail --bundle-root` check accepts only bundle-relative entries.
 
 A task file that is a structured worker brief must carry a `json worker-brief`
 declaration matching the job’s identity, `cwd`, repository binding, and path
