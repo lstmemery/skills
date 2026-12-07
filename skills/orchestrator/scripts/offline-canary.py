@@ -299,6 +299,53 @@ def optional_identity(value, label):
     return UNKNOWN if value is None else text(value, label, 200)
 
 
+DECISION_FIELDS = ("schema_version", "job_id", "task_sha256", "requested", "pins", "resolved", "task_class",
+                   "difficulty_evidence", "sufficiency_reason", "level", "choice", "csv_sha256",
+                   "escalation", "escalation_steps", "fallback")
+RESOLVED_FIELDS = ("runtime", "provider", "model", "effort")
+
+
+def nullable_object(value, label):
+    if value is not None and not isinstance(value, dict):
+        raise ValueError(f"{label} must be an object or null")
+
+
+def route_decision(decision):
+    """Validate the version 1 shape written by herdr_jobs.routing_decision.decision_for."""
+    fields(decision, DECISION_FIELDS, ("lane", "lane_sha256"), label="route decision")
+    if type(decision["schema_version"]) is not int or decision["schema_version"] != 1:
+        raise ValueError("expected version 1 route decision")
+    for key, limit in (("job_id", 200), ("task_class", 100), ("choice", 100), ("sufficiency_reason", 4000)):
+        text(decision[key], f"decision {key}", limit)
+    if not re.fullmatch(r"[0-9a-f]{64}", str(decision["task_sha256"])):
+        raise ValueError("decision task_sha256 must be a SHA-256 digest")
+    for key in ("requested", "pins"):
+        if not isinstance(decision[key], dict):
+            raise ValueError(f"decision {key} must be an object")
+    # Requested and pins may legitimately be empty; resolved always carries the full tuple.
+    fields(decision["resolved"], RESOLVED_FIELDS, label="decision resolved")
+    text(decision["resolved"]["runtime"], "decision resolved runtime", 200)
+    for key in RESOLVED_FIELDS[1:]:
+        optional_identity(decision["resolved"][key], f"decision resolved {key}")
+    evidence = fields(decision["difficulty_evidence"], ("source", "summary"), label="decision difficulty evidence")
+    text(evidence["source"], "difficulty source", 1000)
+    text(evidence["summary"], "difficulty summary", 4000)
+    if decision["level"] is not None and type(decision["level"]) is not int:
+        raise ValueError("decision level must be an integer or null")
+    if decision["csv_sha256"] is not None:
+        text(decision["csv_sha256"], "decision csv_sha256", 200)
+    if type(decision["escalation_steps"]) is not int or decision["escalation_steps"] < 0:
+        raise ValueError("decision escalation_steps must be a non-negative integer")
+    nullable_object(decision["escalation"], "decision escalation")
+    nullable_object(decision["fallback"], "decision fallback")
+    if ("lane" in decision) != ("lane_sha256" in decision):
+        raise ValueError("decision lane and lane_sha256 must appear together")
+    if "lane" in decision:
+        text(decision["lane"], "decision lane", 100)
+        text(decision["lane_sha256"], "decision lane_sha256", 200)
+    return decision
+
+
 def launch_record(path):
     result = {"requested": route_tuple({}), "resolved": route_tuple({}),
               "serving_model": UNKNOWN, "serving_provider": UNKNOWN}
@@ -318,7 +365,7 @@ def launch_record(path):
             text(pane_id, "pane_id", 200)
         if datetime.fromisoformat(provenance["observed_at"]).tzinfo is None:
             raise ValueError("observed_at must include a timezone")
-        decision = evidence["decision"]
+        decision = route_decision(evidence["decision"])
         if evidence["decision_sha256"] != digest(encoded(decision)):
             raise ValueError("route decision digest mismatch")
         requested = route_tuple(decision["requested"])

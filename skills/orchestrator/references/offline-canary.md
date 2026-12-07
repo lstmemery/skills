@@ -36,6 +36,13 @@ inputs, and any staged, unstaged, or untracked changes are outside the test.
 | #1476 stall | Polling, progress fingerprints, current-attempt timing, and stalled or ambiguous observations |
 | #1476 slot release | Delayed and mismatched release receipts and preservation of the current reservation |
 
+The three #1476 suites pin 17 cases (readability 3, stall 11, slot release 3)
+that do not exist in the skills tests at the 81e4da2 predecessor, the
+b2c632b baseline or the dab35ba repair. Those suites report `missing` on both
+revisions, so the offline gate holds for both. A historical replay needs a
+revision that contains the cases, or the reviewed compatibility fixture
+described below. A passing #1475 suite alone does not cover #1476.
+
 The reviewed runner lists the exact case IDs for each suite. Compare the
 per-suite status, missing targets, and IDs reported by the test runner for
 passing cases. Each repository's `fixture_inputs` records content hashes and
@@ -79,8 +86,13 @@ each attempt on that lane. See [route decisions](route-decisions.md).
 For an already-recorded managed or native attempt, the optional
 `--baseline-launch-evidence` and `--candidate-launch-evidence` flags validate
 a complete version 1 launcher record and retain the source SHA-256 and
-launch provenance. The writer allows explicit nulls for the discovered model
-and pane ID. The runner reports an unresolved model as `unknown`. Use the
+launch provenance. The nested `decision` must match the route-decision writer:
+every top-level key is required (the `lane` and `lane_sha256` keys only
+together), and `resolved` must carry `runtime`, `provider`, `model` and
+`effort`, with a non-empty `runtime`. Recomputing the digest after deleting a
+key does not pass. Empty `requested` and `pins`, null `provider`, `model` or
+`effort`, and explicit nulls for the discovered model and pane ID remain
+valid. The runner reports an unresolved model as `unknown`. Use the
 attempt's existing launcher status `model_evidence` field when an eligible
 pinned Codex launch has runtime
 confirmation. The normal launch record captures routing and discovery

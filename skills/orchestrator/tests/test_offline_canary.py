@@ -17,42 +17,89 @@ sys.path.insert(0, str(SCRIPTS))
 SPEC = importlib.util.spec_from_file_location("offline_canary", SCRIPTS / "offline-canary.py")
 canary = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(canary)
+from herdr_jobs.routing_decision import decision_for
+
+
+def writer_decision(**spec):
+    """A decision produced by the real writer from a synthetic assignment."""
+    return decision_for({"job_id": "job-fixture", "task_file": "synthetic.md", "route": {"runtime": "codex"},
+                         "provider": "example", "model": "synthetic-model", **spec}, {})
+
+
+def launch_evidence(decision, **overrides):
+    return {
+        "schema_version": 1, "backend": "native", "job_id": "job-fixture", "attempt_id": "attempt-fixture",
+        "decision_sha256": canary.digest(canary.encoded(decision)), "decision": decision,
+        "resolved_model": None, "lease_id": "lease-fixture", "agent_name": "c9-fixture", "pane_id": None,
+        "action": "split", "observed_at": "2026-12-06T20:00:00+00:00", **overrides,
+    }
+
+
+def with_digest(evidence):
+    return {**evidence, "decision_sha256": canary.digest(canary.encoded(evidence["decision"]))}
 
 
 class LaunchEvidenceTest(unittest.TestCase):
-    def test_each_launcher_field_is_required_even_when_its_value_can_be_null(self):
-        decision = {
-            "job_id": "job-fixture",
-            "requested": {},
-            "resolved": {"runtime": "codex", "model": "test-model"},
-        }
-        evidence = {
-            "schema_version": 1,
-            "backend": "native",
-            "job_id": "job-fixture",
-            "attempt_id": "attempt-fixture",
-            "decision_sha256": canary.digest(canary.encoded(decision)),
-            "decision": decision,
-            "resolved_model": None,
-            "lease_id": "lease-fixture",
-            "agent_name": "c9-fixture",
-            "pane_id": None,
-            "action": "split",
-            "observed_at": "2026-12-06T20:00:00+00:00",
-        }
-
+    def record(self, evidence):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "launch-evidence.json"
             path.write_text(json.dumps(evidence))
-            record = canary.launch_record(path)
-            self.assertEqual(record["status"], "recorded")
-            self.assertEqual(record["resolved"]["model"], "unknown")
-            self.assertIsNone(record["pane_id"])
-            self.assertEqual(record["source_sha256"], canary.digest(path.read_bytes()))
-            for field in evidence:
-                with self.subTest(field=field):
-                    path.write_text(json.dumps({key: value for key, value in evidence.items() if key != field}))
-                    self.assertEqual(canary.launch_record(path)["status"], "error")
+            return canary.launch_record(path)
+
+    def test_each_launcher_field_is_required_even_when_its_value_can_be_null(self):
+        evidence = launch_evidence(writer_decision())
+
+        record = self.record(evidence)
+        self.assertEqual(record["status"], "recorded")
+        self.assertEqual(record["resolved"]["harness"], "codex")
+        self.assertEqual(record["resolved"]["model"], "unknown")
+        self.assertIsNone(record["pane_id"])
+        for field in evidence:
+            with self.subTest(field=field):
+                self.assertEqual(self.record({key: value for key, value in evidence.items() if key != field})["status"],
+                                 "error")
+
+    def test_every_writer_decision_field_is_required_with_a_matching_digest(self):
+        decision = writer_decision()
+        for field in canary.DECISION_FIELDS:
+            with self.subTest(field=field):
+                reduced = {key: value for key, value in decision.items() if key != field}
+                self.assertEqual(self.record(with_digest(launch_evidence(reduced)))["status"], "error")
+        for field in canary.RESOLVED_FIELDS:
+            with self.subTest(resolved=field):
+                reduced = {**decision, "resolved": {key: value for key, value in decision["resolved"].items()
+                                                    if key != field}}
+                self.assertEqual(self.record(with_digest(launch_evidence(reduced)))["status"], "error")
+
+    def test_resolved_runtime_must_be_present_text(self):
+        decision = writer_decision()
+        for runtime in (None, "", 7):
+            with self.subTest(runtime=runtime):
+                changed = {**decision, "resolved": {**decision["resolved"], "runtime": runtime}}
+                self.assertEqual(self.record(with_digest(launch_evidence(changed)))["status"], "error")
+
+    def test_writer_permitted_empty_and_null_values_still_record(self):
+        decision = writer_decision(provider=None, model=None)
+        self.assertEqual(decision["requested"], {})
+        self.assertIsNone(decision["resolved"]["provider"])
+        self.assertIsNone(decision["resolved"]["model"])
+        record = self.record(launch_evidence(decision))
+        self.assertEqual(record["status"], "recorded")
+        self.assertEqual((record["requested"]["harness"], record["resolved"]["provider"], record["resolved"]["model"]),
+                         ("unknown", "unknown", "unknown"))
+
+    def test_preflight_model_is_distinct_from_the_coordinator_selection(self):
+        record = self.record(launch_evidence(writer_decision(), resolved_model="discovered-model"))
+        self.assertEqual(record["status"], "recorded")
+        self.assertEqual(record["resolved"]["model"], "discovered-model")
+        self.assertEqual(record["serving_model"], "unknown")
+        self.assertEqual(record["serving_provider"], "unknown")
+
+    def test_requested_pins_are_recorded(self):
+        decision = writer_decision(requested_override={"runtime": "codex", "model": "synthetic-model"})
+        record = self.record(launch_evidence(decision))
+        self.assertEqual(record["status"], "recorded")
+        self.assertEqual((record["requested"]["harness"], record["requested"]["model"]), ("codex", "synthetic-model"))
 
 
 @unittest.skipUnless(Path("/usr/bin/bwrap").is_file(), "requires Bubblewrap")
@@ -94,13 +141,18 @@ class CoverageTest(unittest.TestCase):
                            capture_output=True, check=True)
         return checkout
 
-    def compare(self, candidate_source=TEST_SOURCE, candidate_value="synthetic baseline", baseline_source=TEST_SOURCE):
+    def compare(self, candidate_source=TEST_SOURCE, candidate_value="synthetic baseline", baseline_source=TEST_SOURCE,
+                candidate_launch=None):
         baseline = self.checkout("baseline", baseline_source, "synthetic baseline")
         candidate = self.checkout("candidate", candidate_source, candidate_value)
         suite = canary.Suite("synthetic", "skills", "skills/orchestrator/tests", self.TARGETS)
         arguments = ["offline-canary.py", "--reviewed-checkouts",
                      "--baseline-skills", str(baseline), "--candidate-skills", str(candidate),
                      "--baseline-agents", str(baseline), "--candidate-agents", str(candidate)]
+        if candidate_launch is not None:
+            path = self.root / "candidate-launch-evidence.json"
+            path.write_text(json.dumps(candidate_launch))
+            arguments += ["--candidate-launch-evidence", str(path)]
         output = io.StringIO()
         with patch.object(canary, "SUITES", (suite,)), patch.object(sys, "argv", arguments), redirect_stdout(output):
             exit_code = canary.main()
@@ -142,3 +194,17 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual((exit_code, report["offline_gate"]), (0, "passed"), report)
         for side in ("baseline", "candidate"):
             self.assertCountEqual(report[side]["suites"][0]["passed_test_ids"], self.TARGETS)
+
+    def test_cli_records_a_writer_shaped_launch(self):
+        exit_code, report = self.compare(candidate_launch=launch_evidence(writer_decision()))
+        self.assertEqual((exit_code, report["offline_gate"]), (0, "passed"), report)
+        self.assertEqual(report["candidate"]["launch"]["status"], "recorded")
+        self.assertEqual(report["candidate"]["launch"]["resolved"]["harness"], "codex")
+
+    def test_cli_holds_when_the_resolved_runtime_is_removed_and_the_digest_recomputed(self):
+        decision = writer_decision()
+        del decision["resolved"]["runtime"]
+        exit_code, report = self.compare(candidate_launch=with_digest(launch_evidence(decision)))
+        self.assertEqual((exit_code, report["offline_gate"], report["rollout"]), (2, "hold", "hold"), report)
+        self.assertEqual(report["candidate"]["launch"]["status"], "error")
+        self.assertIn("candidate: invalid launch evidence", report["offline_blockers"])
