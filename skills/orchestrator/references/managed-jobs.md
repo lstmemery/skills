@@ -626,8 +626,8 @@ Ordinary runtime/model/effort defaults come from the configured CSV ladder, as d
 
 For desktop unattended fleets, the tested out-of-session driver is
 [`codex-heartbeat.timer`](unattended.md#desktop-codex-heartbeat). It calls
-`resume` when quota permits, labels workspaces, and feeds an approved `ORDER`
-backlog up to the run's stored concurrency.
+`resume` when quota permits and feeds an approved `ORDER`
+backlog up to the run's stored concurrency. The launcher labels workspaces at creation; the heartbeat does not rename them.
 It uses the recorded coordinator pane as the worker split origin and retries
 `finish` until every returned job either has a closed workspace or no pane.
 `DONE` and `CANCELLED` markers count as terminal for this feeder; cancelled jobs

@@ -216,7 +216,7 @@ name, task class, scope, and prompt:
 
 ```sh
 herdr pane split --current --direction right --cwd <worktree> --no-focus
-herdr pane move <returned-pane-id> --new-workspace --label <task-name> --no-focus
+herdr pane move <returned-pane-id> --new-workspace --label "pi · <task-name>" --no-focus
 python3 scripts/local-lane.py preview --name <unique-name> \
   --task-class summary \
   --local-lane-scope-json '{"network_access":false,"credential_access":false,"credentials_in_environment":false,"destructive_actions":false}' \
