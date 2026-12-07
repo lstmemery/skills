@@ -29,8 +29,8 @@ LOCAL_LANE_TASK_CLASSES = frozenset((
 # root override; production launches use its fixed /var/lib/pii-jail root.
 _jail_root_value = os.environ.get("PII_JAIL_S0_TEST_ROOT", "/var/lib/pii-jail")
 JAIL_CONTEXT_EXPORTS = (
-    (Path(_jail_root_value) / "build/ctx", PurePosixPath("/ctx")),
-    (Path(_jail_root_value) / "work", PurePosixPath("/work")),
+    (Path(_jail_root_value) / "build/ctx", PurePosixPath(jail_brief.JAIL_BUNDLE_ROOT)),
+    (Path(_jail_root_value) / "work", PurePosixPath(jail_brief.JAIL_WORK_ROOT)),
 ) if _jail_root_value else ()
 
 # These controls are protected even when a caller omits an explicit path list.

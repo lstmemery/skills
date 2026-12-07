@@ -16,6 +16,8 @@ INVENTORY_FIELDS = {
     "prior_inputs",
 }
 JAIL_BUNDLE_ROOT = "/ctx"
+JAIL_WORK_ROOT = "/work"
+JAIL_VISIBLE_ROOTS = (JAIL_BUNDLE_ROOT, JAIL_WORK_ROOT)
 REQUIRED_INPUT_GROUPS = ("production_inputs", "test_inputs", "fixture_inputs")
 INVENTORY_BLOCK = re.compile(
     r"^```json jail-preflight[ \t]*\n(.*?)^```[ \t]*$",
@@ -94,21 +96,22 @@ def _validate_artifact_paths(value):
 
 def _input_path_issue(root, relative, label):
     # Same entry forms as the launch check (worker_input_path): bundle-relative,
-    # or an absolute worker-visible path. /ctx/<x> is the bundle, so it is checked
-    # as <x>; any other absolute path (such as /work/brief.md) lives outside the
+    # or an absolute path under an exported jail root (/ctx or /work). /ctx/<x> is
+    # the bundle, so it is checked as <x>; a /work/<x> path lives outside the
     # staged bundle, so only its shape is checked here and the launch check
-    # matches it against the declared required_context.
+    # matches it against the declared required_context. Any other absolute path
+    # (host-spelled, /etc, /tmp, the bare roots) is not visible to the worker.
+    expected = ("expected a bundle-relative file path or an absolute file path under "
+                + " or ".join(f"{root}/" for root in JAIL_VISIBLE_ROOTS))
     if isinstance(relative, str) and relative.startswith("/"):
-        if not _plain_relative_path(relative[1:]):
-            return (f"invalid {label} input path {relative!r}: expected a bundle-relative "
-                    "or absolute worker-visible file path")
-        prefix = JAIL_BUNDLE_ROOT + "/"
-        if not relative.startswith(prefix):
+        root_prefix = next((f"{r}/" for r in JAIL_VISIBLE_ROOTS if relative.startswith(f"{r}/")), None)
+        if root_prefix is None or not _plain_relative_path(relative[1:]):
+            return f"invalid {label} input path {relative!r}: {expected}"
+        if root_prefix != JAIL_BUNDLE_ROOT + "/":
             return None
-        relative = relative[len(prefix):]
+        relative = relative[len(root_prefix):]
     if not _plain_relative_path(relative):
-        return (f"invalid {label} input path {relative!r}: expected a bundle-relative "
-                "or absolute worker-visible file path")
+        return f"invalid {label} input path {relative!r}: {expected}"
     current = root
     components = relative.split("/")
     for index, component in enumerate(components):
@@ -158,7 +161,7 @@ def worker_input_path(entry, bundle_root=JAIL_BUNDLE_ROOT):
     """Map an inventory input to its jail path, or None when it is not a plain file path.
 
     A bundle-relative entry resolves under the jail's bundle mount; an absolute
-    entry is already a worker-visible path.
+    entry is returned as spelled (callers match it against the exported roots).
     """
     if isinstance(entry, str) and entry.startswith("/") and _plain_relative_path(entry[1:]):
         return entry

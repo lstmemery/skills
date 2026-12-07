@@ -75,7 +75,10 @@ class JailBriefPreflightTest(unittest.TestCase):
     def test_check_brief_agrees_with_launch_check_on_absolute_work_entries(self):
         from pathlib import PurePosixPath
         sys.path.insert(0, str(PACKAGE / "scripts"))
-        from herdr_jobs.records import validate_jail_task_inputs
+        try:
+            from herdr_jobs.records import validate_jail_task_inputs
+        finally:
+            sys.path.pop(0)
 
         host = Path("/host/pii-jail")
         exports = ((host / "build/ctx", PurePosixPath("/ctx")), (host / "work", PurePosixPath("/work")))
@@ -97,14 +100,35 @@ class JailBriefPreflightTest(unittest.TestCase):
                 self.assertEqual(process.returncode, 0, process.stderr)
 
     def test_check_brief_still_rejects_malformed_and_missing_absolute_entries(self):
-        for entry in ("/work/../etc/passwd", "/work/", "/work//x", "/"):
+        for entry in ("/work/../etc/passwd", "/work/", "/work//x", "/", "/ctx/", "/ctx/../x"):
             with self.subTest(entry=entry):
                 process = self.call(self.make_brief(fixture_inputs=[entry]))
                 self.assertEqual(process.returncode, 1)
-                self.assertIn("expected a bundle-relative or absolute worker-visible", process.stderr)
+                self.assertIn(f"invalid fixture input path {entry!r}", process.stderr)
         process = self.call(self.make_brief(production_inputs=["/ctx/production/missing.md"]))
         self.assertEqual(process.returncode, 1)
         self.assertIn("missing production input in bundle: production/missing.md", process.stderr)
+
+    def test_check_brief_refuses_absolute_entries_outside_the_exported_jail_roots(self):
+        for entry in ("/home/deadhand/agents/notes.md", "/etc/shadow", "/tmp/x.md",
+                      "/ctx", "/work", "/ctxfoo/x", "/workspace/x"):
+            for group in ("production_inputs", "test_inputs", "fixture_inputs", "prior_inputs"):
+                with self.subTest(entry=entry, group=group):
+                    process = self.call(self.make_brief(**{group: [entry]}))
+                    self.assertEqual(process.returncode, 1)
+                    self.assertIn(f"input path {entry!r}", process.stderr)
+                    self.assertIn("under /ctx/ or /work/", process.stderr)
+
+    def test_check_brief_roots_match_the_launch_check_exports(self):
+        sys.path.insert(0, str(PACKAGE / "scripts"))
+        try:
+            from herdr_jobs import jail_brief, records
+        finally:
+            sys.path.pop(0)
+        self.assertEqual(
+            {str(jail_root) for _, jail_root in records.JAIL_CONTEXT_EXPORTS},
+            set(jail_brief.JAIL_VISIBLE_ROOTS),
+        )
 
     def test_check_brief_rejects_artifacts_that_are_not_flat_import_filenames(self):
         process = self.call(self.make_brief(artifact_paths=["reports/report.md"]))

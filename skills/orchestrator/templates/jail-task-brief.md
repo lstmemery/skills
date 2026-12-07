@@ -39,12 +39,13 @@ input, and fixture input. List every reused report or other prior output in
 `prior_inputs`. A managed `herdr-jobs` jail launch also requires this block
 and refuses the task if any listed input is not a declared `required_context`
 path; there, a bundle-relative entry means `/ctx/<entry>` and an absolute
-entry such as `/work/<name>` names a worker-visible path staged outside the
-bundle. Use absolute entries only for files that the managed job declares in
+entry under `/work/` (such as `/work/<name>`) names a worker-visible path
+staged outside the bundle. Use absolute entries only for files that the managed job declares in
 `required_context`; a direct `jail-agent` launch reads `/ctx` only, so do not
 point its prompt or inventory at `/work/...` briefs. `check-brief --jail` opens
-bundle-relative and `/ctx/...` entries in the bundle and checks only the shape of
-other absolute entries, which are not in the bundle.
+bundle-relative and `/ctx/...` entries in the bundle, checks only the shape of
+`/work/...` entries, which are not in the bundle, and refuses any other absolute
+path.
 
 ```json jail-preflight
 {

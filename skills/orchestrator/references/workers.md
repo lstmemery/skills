@@ -221,9 +221,9 @@ For jailed assignments, start from the
 `check-brief --jail --bundle-root` preflight against the staged bundle before
 launch. It checks declared import filenames and every production, test,
 fixture, and prior input path: bundle-relative and `/ctx/...` entries are opened
-in the bundle, and other absolute worker-visible entries (such as `/work/...`
-files of a managed job) are shape-checked only; the managed launch check matches
-them against `required_context`.
+in the bundle, `/work/...` entries (files of a managed job) are shape-checked
+only, and any other absolute path is refused as not visible to the worker; the
+managed launch check matches `/work/` entries against `required_context`.
 
 Pass the user's standing pre-PR/pre-integration decision boundary explicitly to
 coding workers. Delegate a bounded execution task, not coordinator authority.
