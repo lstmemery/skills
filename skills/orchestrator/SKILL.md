@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Coordinate delegated coding, research, and everyday work through managed harnesses, including dispatch, supervision, review handoff, resumption, and cleanup. Use Herdr in place of built-in Agent dispatch unless native subagents are explicitly requested.
+description: Delegate, resume, supervise or hand off work for review through managed Herdr jobs. Explicit requests for native subagents use orchestrator-subagents.
 ---
 
 # Orchestrator
@@ -16,11 +16,9 @@ defaults and permissions. Use [preferences](PREFERENCES.md) and the Herdr
 references for dispatch and admission. Preserve explicit pins and permission
 boundaries, and independently verify collected output.
 
-For independent Herdr jobs, read [managed jobs](references/managed-jobs.md) and
-use `scripts/herdr-jobs.py`. Before assignment, read [model routing](references/model-routing.md)
-and the [worker contract](references/workers.md). Plain prose tasks are supported;
-for an opted-in structured brief, use [the template](references/worker-brief.md)
-and set `structured_brief: true`.
+For an independent Herdr assignment, start with the [managed job contract](references/managed-jobs.md#contract), [starting level](references/model-routing.md#choose-the-best-fit-starting-level) and [pre-dispatch checklist](references/workers.md#pre-dispatch-checklist). Apply the admission gates, resolve prerequisites and allowed effects, and use `scripts/herdr-jobs.py`. Read the sections for the chosen harness, special data dependencies and mutation targets as applicable. For recovery or escalation, use the model routing section for that operation.
+
+Plain prose briefs are supported. For a structured brief use [the template](references/worker-brief.md), set `structured_brief: true` and use the [validation contract](references/workers.md#pre-launch-brief-validation).
 Preview offline before live control (paths below are relative to this skill):
 
 ```sh
