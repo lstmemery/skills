@@ -36,6 +36,11 @@ def _read_inventory(brief_path):
         content = Path(brief_path).read_text(encoding="utf-8")
     except OSError as error:
         return None, [f"cannot read brief at {brief_path}: {error.strerror or error}"]
+    return parse_inventory(content)
+
+
+def parse_inventory(content):
+    """Return the single ``json jail-preflight`` inventory in brief text, or its issues."""
     blocks = INVENTORY_BLOCK.findall(content)
     if len(blocks) != 1:
         return None, [
@@ -108,6 +113,42 @@ def _input_path_issue(root, relative, label):
             stream.read(1)
     except OSError:
         return f"{label} input is unreadable in bundle: {relative}"
+    return None
+
+
+def inventory_inputs(content):
+    """Return ``(label, path)`` for every declared input and the structural issues.
+
+    This reads only the brief text: it is the launch-time view of the same
+    inventory that ``validate_jail_brief`` checks against a staged bundle.
+    """
+    inventory, issues = parse_inventory(content)
+    if issues:
+        return [], issues
+    issues = _validate_artifact_paths(inventory["artifact_paths"])
+    inputs = []
+    for group in REQUIRED_INPUT_GROUPS + ("prior_inputs",):
+        entries = inventory[group]
+        label = group.removesuffix("_inputs").replace("_", " ")
+        if not isinstance(entries, list):
+            issues.append(f"{group} must be an array")
+            continue
+        if group in REQUIRED_INPUT_GROUPS and not entries:
+            issues.append(f"jail pre-launch inventory must declare at least one {label} input")
+        inputs.extend((label, entry) for entry in entries)
+    return inputs, issues
+
+
+def worker_input_path(entry, bundle_root="/ctx"):
+    """Map an inventory input to its jail path, or None when it is not a plain file path.
+
+    A bundle-relative entry resolves under the jail's bundle mount; an absolute
+    entry is already a worker-visible path.
+    """
+    if isinstance(entry, str) and entry.startswith("/") and _plain_relative_path(entry[1:]):
+        return entry
+    if _plain_relative_path(entry):
+        return f"{bundle_root.rstrip('/')}/{entry}"
     return None
 
 

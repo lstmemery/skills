@@ -21,6 +21,7 @@ from .security import contains_secret_material
 from .transport import AgentNotFound, BudgetExpired, EffectUnknown, RateLimited
 from .model_ladder import billing_pool
 from .lifecycle import JobLifecycle, is_untrusted_cwd_issue
+from .progress import track_progress
 from .worker_records import (DispositionInput, WorkerIdentity, record_disposition,
                              result_schema_markdown, validate_result)
 from .telemetry import COORDINATOR_GRADES, launch_telemetry, task_telemetry, validate_task_telemetry
@@ -747,7 +748,8 @@ class Engine:
                 raise JobError("conflict", "invalid stored job history")
             if job["observed"] is not None:
                 observation = fields(job["observed"], ["state", "observed_at", "identity_verified"],
-                                     ["exit_code", "prompt_verified", "launch_issue", "rate_limit", "model_evidence"],
+                                     ["exit_code", "prompt_verified", "launch_issue", "rate_limit", "model_evidence",
+                                      "progress_fingerprint"],
                                      label="observation")
                 if "prompt_verified" in observation and type(observation["prompt_verified"]) is not bool:
                     raise JobError("conflict", "stored prompt_verified must be a boolean")
@@ -1859,6 +1861,7 @@ class Engine:
                                  "inspect the owned pane before retrying")
         else:
             job["issue"] = None
+        track_progress(job, job["observed"])
 
     @staticmethod
     def external_workspace_retirement(job):

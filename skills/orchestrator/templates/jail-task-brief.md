@@ -36,7 +36,10 @@ bundle root. `artifact_paths` are the flat filenames expected under
 the workspace root (`{{workspace-root}}`); the validator checks their import-safe shape, not whether those
 future outputs already exist. Declare at least one production input, test
 input, and fixture input. List every reused report or other prior output in
-`prior_inputs`.
+`prior_inputs`. A managed `herdr-jobs` jail launch also requires this block
+and refuses the task if any listed input is not a declared `required_context`
+path; there, a bundle-relative entry means `/ctx/<entry>` and an absolute
+entry such as `/work/brief.md` names a worker-visible path.
 
 ```json jail-preflight
 {

@@ -157,14 +157,25 @@ class TransportTest(unittest.TestCase):
             return b'{"result":{"move_result":{"pane":{"pane_id":"moved:1"},"created_workspace":{"workspace_id":"workspace:1"}}}}'
         return b'{"result":{}}'
 
+    @staticmethod
+    def jail_task(prose="A task for the jailed worker.", **groups):
+        inventory = {"schema": 1, "artifact_paths": ["report.md"],
+                     "production_inputs": ["/work/source-input.md"],
+                     "test_inputs": ["/work/acceptance_test.md"],
+                     "fixture_inputs": ["/work/fixture-input.json"], "prior_inputs": []}
+        inventory.update(groups)
+        return f"{prose}\n\n```json jail-preflight\n{json.dumps(inventory, indent=2)}\n```\n"
+
     def prepared_jail_spec(self, task_class):
-        (self.root / "task.md").write_text("A task for the jailed worker.")
+        (self.root / "task.md").write_text(self.jail_task())
+        (self.root / "source-input.md").write_text("Jail source input.")
         (self.root / "acceptance_test.md").write_text("Jail acceptance test.")
         (self.root / "fixture-input.json").write_text('{"fixture": true}\n')
         job = {"job_id": "j1", "name": "fixture", "task_kind": "deep_research",
                "task_file": "task.md", "cwd": ".", "output_expectation": "answer",
                "writes_repository": False,
                "required_context": [
+                   {"path": "source-input.md", "kind": "source", "purpose": "Source input."},
                    {"path": "acceptance_test.md", "kind": "test", "purpose": "Acceptance test."},
                    {"path": "fixture-input.json", "kind": "fixture", "purpose": "Input fixture."},
                ]}
@@ -216,6 +227,92 @@ class TransportTest(unittest.TestCase):
         self.spec["route"]["mode"] = "jail"
         with self.assertRaisesRegex(JobError, "export has not been bound"):
             self.adapter.preflight({"jobs": [self.spec]})
+
+    def jail_preflight(self, task):
+        spec = self.prepared_jail_spec(None)
+        spec["task"] = task
+        self.adapter.binding["jail_export"] = {"verified": True, "host_root": str(self.root),
+                                                "worker_root": "/work"}
+        with patch("herdr_jobs.transport.shutil.which", return_value="/usr/bin/codex-jail-agent"):
+            return self.adapter.preflight({"jobs": [spec]})
+
+    def test_jail_preflight_refuses_an_unreadable_worker_path_named_in_brief(self):
+        task = self.jail_task("The brief is at /work/missing-brief.md.",
+                              production_inputs=["/work/missing-brief.md"])
+        with self.assertRaisesRegex(JobError, "worker input /work/missing-brief.md is not"):
+            self.jail_preflight(task)
+        self.assertFalse(any(call[:3] == ["herdr", "pane", "split"] for call in self.calls))
+
+    def test_jail_preflight_accepts_declared_worker_input_and_rejects_host_spelling(self):
+        self.jail_preflight(self.jail_task("Read /work/acceptance_test.md before starting."))
+        host_spelling = str(self.root / "acceptance_test.md")
+        with self.assertRaisesRegex(JobError, "worker.*input"):
+            self.jail_preflight(self.jail_task("Read the test first.", test_inputs=[host_spelling]))
+
+    def test_jail_preflight_checks_each_input_in_an_inventory_group(self):
+        task = self.jail_task("Read the tests.",
+                              test_inputs=["/work/acceptance_test.md", "/work/missing.md"])
+        with self.assertRaisesRegex(JobError, "worker input /work/missing.md is not"):
+            self.jail_preflight(task)
+
+    def test_jail_preflight_refuses_a_task_without_an_input_inventory(self):
+        with self.assertRaisesRegex(JobError, "needs a valid worker input inventory.*jail-preflight"):
+            self.jail_preflight("Read /work/acceptance_test.md before starting.")
+        self.assertFalse(any(call[:3] == ["herdr", "pane", "split"] for call in self.calls))
+
+    def test_jail_preflight_does_not_scan_prose_for_paths(self):
+        prose = ("The bundle is read-only on /ctx; write only under /work.\n"
+                 "Do not read /etc/shadow.\nRead ./notes.md and ~/notes.md if present.")
+        self.jail_preflight(self.jail_task(prose))
+
+    def test_working_observation_includes_fingerprint_of_visible_pane(self):
+        self.agent.update(agent_status="working", pane_id="moved:1", agent="codex", name="c9-fixture")
+        self.pane_output = "Worker progress line"
+        observation = self.adapter.observe(self.job)
+        self.assertEqual(observation["progress_fingerprint"], digest(b"Worker progress line"))
+
+    def test_progress_fingerprint_preserves_codex_status_shaped_transcript_lines(self):
+        self.agent["agent_status"] = "working"
+        self.job["phase"] = "submitted"
+        transcript = ("• Working ({}s • esc to interrupt)\n"
+                      "› Previous user prompt\n"
+                      "• Working (48s • esc to interrupt)\n\n"
+                      "› Ask Codex to do anything\n"
+                      "  GPT-6.1-Sol\n")
+        self.pane_output = transcript.format(15)
+        first = self.adapter.observe(self.job)["progress_fingerprint"]
+        self.pane_output = transcript.format(16)
+        self.assertNotEqual(first, self.adapter.observe(self.job)["progress_fingerprint"])
+
+        self.spec["route"]["mode"] = "command"
+        self.assertEqual(self.adapter.observe(self.job)["progress_fingerprint"],
+                         digest(self.pane_output.encode()))
+
+    def test_progress_fingerprint_preserves_an_echoed_codex_status_line(self):
+        self.agent["agent_status"] = "working"
+        self.job["phase"] = "submitted"
+        self.spec["task"] = "• Working (48s • esc to interrupt)"
+        self.pane_output = self.spec["task"] + "\n› Ask Codex to do anything"
+
+        observed = self.adapter.observe(self.job)
+
+        self.assertFalse(observed["prompt_verified"])
+        self.assertEqual(observed["progress_fingerprint"], digest(self.pane_output.encode()))
+
+    def test_working_claude_fingerprint_ignores_the_supported_working_spinner(self):
+        self.spec.update(kind="claude", route={"mode": "agent", "runtime": "claude-code"})
+        self.agent.update(agent="claude", agent_status="working")
+        self.job["phase"] = "submitted"
+        self.pane_output = "Validated fixture.\n✳ Working…"
+        first = self.adapter.observe(self.job)
+        self.pane_output = "Validated fixture.\n✴ Working…"
+        second = self.adapter.observe(self.job)
+        self.assertTrue(first["prompt_verified"])
+        self.assertTrue(second["prompt_verified"])
+        self.assertEqual(first["progress_fingerprint"], second["progress_fingerprint"])
+
+        self.pane_output = "Validated fixture and checked the output.\n✢ Working…"
+        self.assertNotEqual(first["progress_fingerprint"], self.adapter.observe(self.job)["progress_fingerprint"])
 
     def test_jail_preflight_resolves_installed_codex_wrapper(self):
         spec = self.prepared_jail_spec(None)

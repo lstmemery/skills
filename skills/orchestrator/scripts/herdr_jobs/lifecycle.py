@@ -12,12 +12,15 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Mapping, MutableMapping
 
+from .progress import track_progress
+
 from .codex_model import codex_model_pin, ready_for_prompt
 
 
 PHASES = frozenset({"pending", "split", "moved", "retry_ready", "ready", "submitted", "failed"})
 TERMINAL_STATES = frozenset({"idle", "done", "exited"})
 OBSERVATION_STATES = TERMINAL_STATES | frozenset({"working", "blocked", "unknown"})
+UNVERIFIED_IDENTITY_ISSUE = "worker identity is unverified"
 EFFECT_ACTIONS = frozenset({
     "admission_acquire", "admission_release", "split", "move", "retry_setup",
     "start", "prompt", "jail", "collect", "workspace_close",
@@ -211,6 +214,13 @@ class JobLifecycle:
         state = deepcopy(dict(original))
         self._validate(state)
         observation = self._normalize_observation(observation)
+        observed_attempt = observation.get("attempt_id")
+        if observed_attempt is not None and observed_attempt != _attempt_id(state):
+            return Transition(state, reason="observation belongs to another attempt")
+        observed_effect = observation.get("effect")
+        if (observation.get("effect_receipt") is True and observed_effect is not None
+                and observed_effect != _pending_action(state)):
+            return Transition(state, reason="receipt belongs to another effect")
 
         # A provider rate limit is a verified outcome even when the provider
         # response arrived while an effect was pending.  Clear that known
@@ -426,10 +436,20 @@ class JobLifecycle:
 
     @staticmethod
     def _apply_observation(state: MutableMapping[str, Any], observation: Mapping[str, Any]) -> None:
+        previous = state.get("observed")
         state["observed"] = dict(observation)
-        if observation.get("identity_verified") is False:
+        identity = observation.get("identity_verified")
+        launch_issue = observation.get("launch_issue")
+        if identity is False:
             state["settled"] = False
-            _set_issue(state, observation.get("launch_issue") or "worker identity is unverified")
+            _set_issue(state, launch_issue or UNVERIFIED_IDENTITY_ISSUE)
+        elif identity is True:
+            issue = state.get("issue")
+            previous_launch_issue = previous.get("launch_issue") if isinstance(previous, Mapping) else None
+            # Fresh identity evidence supersedes a diagnosis owned by the prior observation.
+            if issue == UNVERIFIED_IDENTITY_ISSUE or (previous_launch_issue and issue == previous_launch_issue):
+                _set_issue(state, launch_issue or None)
+        track_progress(state, observation)
         if observation.get("state") == "working" and observation.get("prompt_verified") is True:
             state["activity_seen"] = True
         if observation.get("receipt_valid") is True:

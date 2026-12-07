@@ -172,6 +172,113 @@ class BrokenObservationPort(ImmediatePort):
 
 
 class LifecycleTest(unittest.TestCase):
+    def test_silent_working_attempt_reports_timeout_without_releasing_reservation(self):
+        current = job()
+        current.update(phase="submitted", activity_seen=True, admission_acquired=True,
+                       admission_lease_id="current")
+        first = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                 "progress_fingerprint": "a" * 64, "observed_at": "2026-12-01T00:00:00+00:00"}
+        reducer = JobLifecycle()
+        initial = reducer.step(current, first)
+        later = {**first, "observed_at": "2026-12-01T00:05:01+00:00"}
+        stalled = reducer.step(initial.state, later)
+        self.assertIn("progress timeout", stalled.state["issue"])
+        self.assertTrue(stalled.state["admission_acquired"])
+        self.assertFalse(stalled.state["settled"])
+        self.assertEqual(stalled.effects, [])
+        resumed = reducer.step(stalled.state, {**later, "progress_fingerprint": "b" * 64})
+        self.assertIsNone(resumed.state["issue"])
+        self.assertTrue(resumed.state["admission_acquired"])
+
+    def test_verified_identity_clears_its_stale_diagnosis_and_allows_progress_timeout(self):
+        current = job()
+        current.update(phase="submitted", activity_seen=True, admission_acquired=True,
+                       admission_lease_id="current")
+        reducer = JobLifecycle()
+        unverified = reducer.step(current, {"state": "blocked", "identity_verified": False})
+        self.assertEqual(unverified.state["issue"], "worker identity is unverified")
+        working = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                   "progress_fingerprint": "a" * 64, "observed_at": 0}
+        recovered = reducer.step(unverified.state, working)
+        self.assertIsNone(recovered.state["issue"])
+        stalled = reducer.step(recovered.state, {**working, "observed_at": 301})
+        self.assertIn("progress timeout", stalled.state.get("issue") or "")
+        self.assertEqual(stalled.state["admission_lease_id"], "current")
+        self.assertTrue(stalled.state["admission_acquired"])
+        self.assertFalse(stalled.state["settled"])
+        self.assertEqual(stalled.effects, [])
+
+        # Earlier checkpoints could already have verified identity and a stale issue.
+        saved = {**recovered.state, "issue": "worker identity is unverified"}
+        restored = reducer.step(saved, {**working, "observed_at": 301})
+        self.assertIn("progress timeout", restored.state.get("issue") or "")
+
+    def test_observation_diagnosis_follows_current_launch_evidence(self):
+        current = job()
+        current.update(phase="submitted", activity_seen=True, admission_acquired=True)
+        reducer = JobLifecycle()
+        unverified = reducer.step(current, {
+            "state": "blocked", "identity_verified": False, "launch_issue": "Owned pane could not be verified.",
+        })
+        self.assertEqual(unverified.state["issue"], "Owned pane could not be verified.")
+        working = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                   "progress_fingerprint": "a" * 64, "observed_at": 0}
+        recovered = reducer.step(unverified.state, working)
+        self.assertIsNone(recovered.state["issue"])
+
+        # A verified identity can still have a specific observation diagnosis.
+        diagnostic = {**working, "launch_issue": "Worker needs coordinator input."}
+        waiting = reducer.step(unverified.state, diagnostic)
+        self.assertEqual(waiting.state["issue"], diagnostic["launch_issue"])
+        waiting = reducer.step(waiting.state, {**diagnostic, "observed_at": 301})
+        self.assertEqual(waiting.state["issue"], diagnostic["launch_issue"])
+        stalled = reducer.step(waiting.state, {**working, "observed_at": 302})
+        self.assertIn("progress timeout", stalled.state.get("issue") or "")
+
+    def test_verified_identity_preserves_a_separate_specific_issue(self):
+        current = job()
+        current.update(phase="submitted", activity_seen=True, admission_acquired=True,
+                       issue="Coordinator review is required.",
+                       observed={"state": "blocked", "identity_verified": False,
+                                 "launch_issue": "Owned pane could not be verified."})
+        working = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                   "progress_fingerprint": "a" * 64, "observed_at": 0}
+        reducer = JobLifecycle()
+        recovered = reducer.step(current, working)
+        stalled = reducer.step(recovered.state, {**working, "observed_at": 301})
+        self.assertEqual(stalled.state["issue"], "Coordinator review is required.")
+
+    def test_progress_clock_is_owned_by_the_attempt(self):
+        current = job()
+        current.update(phase="submitted", activity_seen=True, admission_acquired=True,
+                       admission_lease_id="current", history=[{
+                           "action": "progress", "attempt_id": "b" * 32,
+                           "fingerprint": "a" * 64, "observed_at": "2020-01-01T00:00:00+00:00"}])
+        observation = {"state": "working", "identity_verified": True, "prompt_verified": True,
+                       "progress_fingerprint": "a" * 64, "observed_at": "2026-12-01T00:00:00+00:00"}
+        result = JobLifecycle().step(current, observation)
+        self.assertIsNone(result.state.get("issue"))
+        self.assertTrue(result.state["admission_acquired"])
+
+    def test_receipt_for_another_effect_does_not_complete_pending_release(self):
+        current = job()
+        current.update(phase="failed", admission_acquired=True,
+                       admission_lease_id="current", pending_effect={"action": "admission_release"})
+        result = JobLifecycle().step(current, {"effect_receipt": True, "effect": "start",
+                                               "attempt_id": current["attempt_id"]})
+        self.assertTrue(result.state["admission_acquired"])
+        self.assertEqual(result.state["pending_effect"], {"action": "admission_release"})
+
+    def test_delayed_release_receipt_from_old_attempt_does_not_free_current_slot(self):
+        current = job()
+        current.update(phase="failed", admission_acquired=True,
+                       admission_lease_id="current", pending_effect={"action": "admission_release"})
+        old = {"effect_receipt": True, "released": True, "attempt_id": "b" * 32}
+        result = JobLifecycle().step(current, old)
+        self.assertTrue(result.state["admission_acquired"])
+        self.assertEqual(result.state["pending_effect"], {"action": "admission_release"})
+        self.assertFalse(result.state["settled"])
+
     def test_untrusted_cwd_reconciles_pending_start_as_failed_without_replay(self):
         current = job()
         current.update(phase="moved", pane_id="owned-pane", pending_effect={"action": "start"})

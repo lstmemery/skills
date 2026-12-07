@@ -12,6 +12,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
+from . import jail_brief
 from .edit_scope import brief_contract_errors
 
 
@@ -483,6 +484,30 @@ def validate_required_context(value, base=None, require_test_fixture=False, chec
         if "test" not in kinds or "fixture" not in kinds:
             invalid("jailed work required_context must list at least one test and one fixture")
     return resolved
+
+
+# Worker inputs are checked from the brief's machine-readable inventory, not its
+# prose: free-text scanning both refused readable paths and missed unnamed ones.
+# Bundle-relative inventory entries resolve under the build/ctx -> /ctx mount in
+# JAIL_CONTEXT_EXPORTS.
+JAIL_BUNDLE_ROOT = "/ctx"
+
+
+def validate_jail_task_inputs(task, context, jail_exports=None):
+    """Refuse a jailed task whose jail-preflight inventory names an undeclared input."""
+    text(task, "jailed task")
+    inputs, issues = jail_brief.inventory_inputs(task)
+    if issues:
+        invalid("jailed task needs a valid worker input inventory: " + "; ".join(issues)
+                + " (list every file the worker reads; see templates/jail-task-brief.md)")
+    visible = {jail_context_path(entry["path"], jail_exports) for entry in context}
+    for label, entry in inputs:
+        path = jail_brief.worker_input_path(entry, JAIL_BUNDLE_ROOT)
+        if path is None:
+            invalid(f"invalid {label} input path {entry!r}: expected a bundle-relative file path "
+                    "or an absolute worker-visible file path")
+        if path not in visible:
+            invalid(f"worker input {path} is not a readable declared jail context path")
 
 
 def retry_override_record(value):

@@ -16,7 +16,7 @@ CLI = PACKAGE / "scripts/herdr-admission.py"
 sys.path.insert(0, str(PACKAGE / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from herdr_jobs.admission import AdmissionStore, backoff_delay, rate_limit_from_output
+from herdr_jobs.admission import AdmissionStore, backoff_delay, dispatch_lease_id, rate_limit_from_output
 from herdr_jobs.records import JobError
 from herdr_jobs.admission_service import AdmissionService
 from support import isolate_admission_state
@@ -35,6 +35,19 @@ class AdmissionTest(unittest.TestCase):
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def test_duplicate_old_attempt_release_leaves_current_reservation(self):
+        old = dispatch_lease_id("run", "job", "old")
+        current = dispatch_lease_id("run", "job", "current")
+        self.assertNotEqual(old, current)
+        self.assertTrue(self.store.acquire("codex", "gpt-6-luna", old, cap=1)["admitted"])
+        self.assertTrue(self.store.release(old)["released"])
+        self.assertTrue(self.store.acquire("codex", "gpt-6-luna", current, cap=1)["admitted"])
+        self.assertFalse(self.store.release(old)["released"])
+        self.assertEqual([entry["lease_id"] for entry in self.store.status("codex")["leases"]], [current])
+        self.assertTrue(self.store.release(current)["released"])
+        self.assertFalse(self.store.release(current)["released"])
+        self.assertEqual(self.store.status("codex")["active_count"], 0)
 
     def test_first_provider_lease_is_admitted(self):
         result = self.store.acquire("codex", "gpt-6-luna", "run-a-job-a", cap=4)
