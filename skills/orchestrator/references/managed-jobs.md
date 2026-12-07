@@ -441,11 +441,17 @@ or with an invalid one, as `invalid_input` before any jail effect; there is no
 fallback to scanning prose. Each production, test, fixture, and prior input
 must be a declared `required_context` path as the worker sees it: a
 bundle-relative entry resolves under `/ctx`, and an absolute entry is taken as
-a worker-visible path such as `/work/brief.md`. An undeclared, host-spelled, or
-directory entry is refused. Prose is not parsed, so wording such as "read-only
-on /ctx" or "do not read /etc/shadow" never causes a refusal, and a path named
-only in prose is not checked: put it in the inventory. The staged-bundle
-`check-brief --jail --bundle-root` check accepts only bundle-relative entries.
+a path under an exported jail root (`/ctx/` or `/work/`) such as
+`/work/brief.md` (use it only when that path is a declared `required_context`
+file staged outside the bundle). An undeclared, host-spelled, or directory entry
+is refused. Prose is not parsed, so wording such as "read-only on /ctx" or "do
+not read /etc/shadow" never causes a refusal, and a path named only in prose is
+not checked: put it in the inventory. The staged-bundle
+`check-brief --jail --bundle-root` check accepts the same entry forms: it opens
+bundle-relative and `/ctx/<entry>` files in the bundle, checks only the shape of
+`/work/<entry>` paths, which are not in the bundle, and refuses any other
+absolute path (host-spelled, `/etc`, `/tmp`, bare `/ctx` or `/work`); the launch
+check then matches `/work/` entries against `required_context`.
 
 A task file that is a structured worker brief must carry a `json worker-brief`
 declaration matching the job’s identity, `cwd`, repository binding, and path

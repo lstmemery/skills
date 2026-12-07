@@ -485,7 +485,8 @@ Keep the jail-agent boundary and all task-specific authorization in force.
 
 Before spending a jail attempt, validate its staged inputs with the
 [jailed-task brief preflight](../templates/jail-task-brief.md) and its documented
-`check-brief --jail --bundle-root` command.
+`check-brief --jail --bundle-root` command; it accepts the same entry forms as the
+managed launch check (bundle-relative, or absolute under `/ctx/` or `/work/`).
 
 Jailed `claude -p` workers (`jail-agent --claude -p "…"`):
 
