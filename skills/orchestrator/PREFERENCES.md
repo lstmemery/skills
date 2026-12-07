@@ -15,6 +15,7 @@ Current explicit user instructions take precedence.
   The temporary [Pi / OpenCode Go lane](references/pi-go-lane.md) is opt-in, uses
   its own level-1–6 mapping, and is never an automatic fallback.
 - Follow the executable [admission gates](references/admission-gates.md) for Astra approval, frontier effort caps, Codex quota, and dated exceptions.
+- "Work to exhaustion" means stop at 10% left in either Codex window, not 0: at the gate the coordinator also stops its own turns (no new rounds or polling), lets running workers finish, records state and wraps up. Run Codex coordinators on `gpt-6.2-sol`, never the host-Astra default (Matt 2026-12-06).
 - "Luna agents" or "luna workers" means Codex `gpt-6-luna` at max effort,
   pinned independently of the integer ladder through a complete explicit Codex
   tuple; Luna max is no longer a ladder primary. Never translate this request
