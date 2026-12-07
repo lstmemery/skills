@@ -490,7 +490,7 @@ def validate_required_context(value, base=None, require_test_fixture=False, chec
 # prose: free-text scanning both refused readable paths and missed unnamed ones.
 # Bundle-relative inventory entries resolve under the build/ctx -> /ctx mount in
 # JAIL_CONTEXT_EXPORTS.
-JAIL_BUNDLE_ROOT = "/ctx"
+JAIL_BUNDLE_ROOT = jail_brief.JAIL_BUNDLE_ROOT
 
 
 def validate_jail_task_inputs(task, context, jail_exports=None):

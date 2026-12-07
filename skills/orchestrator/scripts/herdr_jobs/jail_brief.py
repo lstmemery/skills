@@ -15,6 +15,7 @@ INVENTORY_FIELDS = {
     "fixture_inputs",
     "prior_inputs",
 }
+JAIL_BUNDLE_ROOT = "/ctx"
 REQUIRED_INPUT_GROUPS = ("production_inputs", "test_inputs", "fixture_inputs")
 INVENTORY_BLOCK = re.compile(
     r"^```json jail-preflight[ \t]*\n(.*?)^```[ \t]*$",
@@ -92,8 +93,22 @@ def _validate_artifact_paths(value):
 
 
 def _input_path_issue(root, relative, label):
+    # Same entry forms as the launch check (worker_input_path): bundle-relative,
+    # or an absolute worker-visible path. /ctx/<x> is the bundle, so it is checked
+    # as <x>; any other absolute path (such as /work/brief.md) lives outside the
+    # staged bundle, so only its shape is checked here and the launch check
+    # matches it against the declared required_context.
+    if isinstance(relative, str) and relative.startswith("/"):
+        if not _plain_relative_path(relative[1:]):
+            return (f"invalid {label} input path {relative!r}: expected a bundle-relative "
+                    "or absolute worker-visible file path")
+        prefix = JAIL_BUNDLE_ROOT + "/"
+        if not relative.startswith(prefix):
+            return None
+        relative = relative[len(prefix):]
     if not _plain_relative_path(relative):
-        return f"invalid {label} input path {relative!r}: expected a bundle-relative file path"
+        return (f"invalid {label} input path {relative!r}: expected a bundle-relative "
+                "or absolute worker-visible file path")
     current = root
     components = relative.split("/")
     for index, component in enumerate(components):
@@ -139,7 +154,7 @@ def inventory_inputs(content):
     return inputs, issues
 
 
-def worker_input_path(entry, bundle_root="/ctx"):
+def worker_input_path(entry, bundle_root=JAIL_BUNDLE_ROOT):
     """Map an inventory input to its jail path, or None when it is not a plain file path.
 
     A bundle-relative entry resolves under the jail's bundle mount; an absolute

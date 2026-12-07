@@ -32,14 +32,19 @@ result_schema: "Copy the Worker result record below verbatim."
 
 Before spending a jail attempt, stage the required files in `{{bundle-root}}`
 and run the preflight command below. Inventory input paths are relative to that
-bundle root. `artifact_paths` are the flat filenames expected under
+bundle root (an entry such as `/ctx/<entry>` names the same file). `artifact_paths` are the flat filenames expected under
 the workspace root (`{{workspace-root}}`); the validator checks their import-safe shape, not whether those
 future outputs already exist. Declare at least one production input, test
 input, and fixture input. List every reused report or other prior output in
 `prior_inputs`. A managed `herdr-jobs` jail launch also requires this block
 and refuses the task if any listed input is not a declared `required_context`
 path; there, a bundle-relative entry means `/ctx/<entry>` and an absolute
-entry such as `/work/brief.md` names a worker-visible path.
+entry such as `/work/<name>` names a worker-visible path staged outside the
+bundle. Use absolute entries only for files that the managed job declares in
+`required_context`; a direct `jail-agent` launch reads `/ctx` only, so do not
+point its prompt or inventory at `/work/...` briefs. `check-brief --jail` opens
+bundle-relative and `/ctx/...` entries in the bundle and checks only the shape of
+other absolute entries, which are not in the bundle.
 
 ```json jail-preflight
 {
@@ -56,7 +61,7 @@ entry such as `/work/brief.md` names a worker-visible path.
 ```
 
 Run from the orchestrator skill directory. This must pass before launching the
-jail worker:
+jail worker, for bundle-relative and absolute entries alike:
 
 ```sh
 python3 scripts/worker-records.py check-brief --jail \
