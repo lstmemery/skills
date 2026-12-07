@@ -46,6 +46,22 @@ class LaunchEvidenceTest(unittest.TestCase):
             path.write_text(json.dumps(evidence))
             return canary.launch_record(path)
 
+    def test_writer_maximum_length_difficulty_evidence_records(self):
+        task_file = "/" + "d" * 1498 + "/task.md"
+        self.assertEqual(len(task_file), 1507)
+        decision = writer_decision(task_file=task_file, output_expectation="x" * 10000)
+        self.assertEqual(len(decision["difficulty_evidence"]["summary"]), 10000)
+        self.assertEqual(self.record(launch_evidence(decision))["status"], "recorded")
+        limits = {"source": 4096, "summary": 10000}
+        for key, limit in limits.items():
+            with self.subTest(key=key):
+                evidence = {**decision["difficulty_evidence"], key: "y" * limit}
+                self.assertEqual(self.record(launch_evidence({**decision, "difficulty_evidence": evidence}))["status"],
+                                 "recorded")
+                evidence[key] = "y" * (limit + 1)
+                self.assertEqual(self.record(launch_evidence({**decision, "difficulty_evidence": evidence}))["status"],
+                                 "error")
+
     def test_each_launcher_field_is_required_even_when_its_value_can_be_null(self):
         evidence = launch_evidence(writer_decision())
 
@@ -54,6 +70,7 @@ class LaunchEvidenceTest(unittest.TestCase):
         self.assertEqual(record["resolved"]["harness"], "codex")
         self.assertEqual(record["resolved"]["model"], "unknown")
         self.assertIsNone(record["pane_id"])
+        self.assertEqual(record["source_sha256"], canary.digest(json.dumps(evidence).encode()))
         for field in evidence:
             with self.subTest(field=field):
                 self.assertEqual(self.record({key: value for key, value in evidence.items() if key != field})["status"],

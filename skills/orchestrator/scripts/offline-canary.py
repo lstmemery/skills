@@ -328,8 +328,9 @@ def route_decision(decision):
     for key in RESOLVED_FIELDS[1:]:
         optional_identity(decision["resolved"][key], f"decision resolved {key}")
     evidence = fields(decision["difficulty_evidence"], ("source", "summary"), label="decision difficulty evidence")
-    text(evidence["source"], "difficulty source", 1000)
-    text(evidence["summary"], "difficulty summary", 4000)
+    # The writer's default path copies task_file (4096) and output_expectation (10000).
+    text(evidence["source"], "difficulty source", 4096)
+    text(evidence["summary"], "difficulty summary", 10000)
     if decision["level"] is not None and type(decision["level"]) is not int:
         raise ValueError("decision level must be an integer or null")
     if decision["csv_sha256"] is not None:
