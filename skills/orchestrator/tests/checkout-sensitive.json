@@ -61,6 +61,10 @@
     {
       "module": "test_bad_artifacts",
       "reason": "builds a git repository to check candidate head pinning"
+    },
+    {
+      "module": "test_offline_canary",
+      "reason": "offline canary records git revisions of the checkout"
     }
   ]
 }
