@@ -694,11 +694,14 @@ def _inspected_sections(lines):
                 previous = next_number
         joined = "\n".join(body)
         words = re.findall(r"[\w./~@-]+", _markdown_line(joined).lower())
-        # A placeholder first word marks a short body ("none for deploy.sh yet"),
-        # not a real one ("none of deploy.sh's steps touch the network; it runs ...").
+        # A placeholder first word always marks a placeholder ("TBD: will paste
+        # ..."), except that "none"/"nothing" may begin a real sentence ("none of
+        # deploy.sh's steps touch the network; it runs ..."), so only a short such
+        # body ("none for deploy.sh yet") is a placeholder.
+        first = words[0].strip(".,;:") if words else ""
+        short = len(words) <= 5 or words[1].strip(".,;:") in ("for", "yet", "so", "-", "")
         if (len(words) < 2 or " ".join(words).strip(" .") in PLACEHOLDER_STEPS
-                or (words[0].strip(".,;:") in PLACEHOLDER_FIRST_WORDS
-                    and (len(words) <= 5 or words[1].strip(".,;:") in ("for", "yet", "so", "-", "")))):
+                or (first in PLACEHOLDER_FIRST_WORDS and (first not in ("none", "nothing") or short))):
             placeholders.append(number)
         else:
             bodies.append(joined)
@@ -812,7 +815,7 @@ def _unwrap(words):
         elif name == "qm":
             if words[1:3] != ["guest", "exec"]:
                 return [], None
-            words = [word for word in words[4:] if not word.startswith("--timeout")]
+            words = _skip_options(words[4:], frozenset(("--timeout",)))
             if words[:1] == ["--"]:
                 words = words[1:]
         elif name in ("docker", "podman"):

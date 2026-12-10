@@ -1243,5 +1243,31 @@ class InspectedStepsRound3Test(InspectedStepsAssertions, unittest.TestCase):
                              "Do not forget: report the journal tail.\n")
 
 
+class InspectedStepsRound4Test(InspectedStepsAssertions, unittest.TestCase):
+    """Regression tests for rvfx1439b review-r3 T1 and T2 (probe names in comments)."""
+
+    # T1: only "none"/"nothing" may begin a real body; other placeholder words never do.
+    def test_t1_long_tbd_body_is_a_placeholder(self):  # sd01
+        issues = self.assert_refused("Run `./deploy.sh`.\n\nSteps inspected: TBD: will paste the deploy.sh steps "
+                                     "once I have read it.\n", "./deploy.sh")
+        self.assertIn("section at line 5 lists no steps", issues[0])
+
+    def test_t1_long_pending_body_is_a_placeholder(self):  # x02
+        issues = self.assert_refused("Run `./deploy.sh`.\n\nSteps inspected: pending, deploy.sh not opened yet but "
+                                     "it looks harmless.\n", "./deploy.sh")
+        self.assertIn("section at line 5 lists no steps", issues[0])
+
+    def test_t1_long_none_of_body_stays_admitted(self):  # re04
+        self.assert_admitted("Run `./deploy.sh`.\n\nSteps inspected: none of deploy.sh's steps touch the network; "
+                             "it runs rsync -a build/ /srv/app/ then touch /srv/app/.stamp.\n")
+
+    # T2: qm guest exec with a separate --timeout value.
+    def test_t2_qm_guest_exec_timeout_value_is_refused(self):  # sc01, x03
+        for line in ("qm guest exec 100 --timeout 60 -- systemctl restart backup.service",
+                     "qm guest exec 100 --timeout=60 -- systemctl restart backup.service"):
+            with self.subTest(line=line):
+                self.assert_refused(f"```sh\n{line}\n```\n", "backup.service")
+
+
 if __name__ == "__main__":
     unittest.main()
