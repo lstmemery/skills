@@ -74,6 +74,46 @@ side is right.
   makes that choice explicit; it cannot disable validation of a JSON declaration
   that is present in the task. The generated managed prompt supplies the output
   contract, so a short literal task needs no duplicated JSON block.
+- **Inspected steps.** Structured direct briefs and managed or native task
+  files must include inspected steps when they authorize starting, restarting,
+  or enabling a systemd unit or timer or running a script. Paste the output
+  from `python3 /home/deadhand/agents/tools/unit-steps/unit-steps.py [--user] UNIT`
+  with its `unit-steps output v1` marker, matching `Unit steps:` header, and
+  the listed steps for each target. Review the output before sharing it. For
+  a timer, list what it schedules and what the triggered service runs in a
+  `steps inspected:` section. Use that section for any other target the helper
+  output does not cover, including a standalone script. Include the actual
+  steps in the section and name each target it covers (`deploy.sh`,
+  `backup.service` by its full unit name); a section covers only the targets
+  it names, ends at the next heading of the same or a higher level, and never
+  includes an instruction line, so a step written as a command in prose or a
+  shell fence is checked as an instruction: list inspected steps in a `text`
+  fence. `none`, `TBD`, an empty label, or a short text that starts with such
+  a word ("none for deploy.sh yet") covers nothing. A pasted listing may sit in any fence or in prose; it is read as
+  evidence, never as commands. The check reads each sentence and clause of
+  prose ("If the tests pass, run ...", "Restart the nginx service and ...",
+  "Apply the change with `systemctl ...`") and unwraps `ssh`, `pct exec`,
+  `lxc-attach`, `sudo`, `su -c`, `runuser`, `env`, `VAR=value`, `timeout`,
+  `nohup`, `flock`, `uv run`, `sh -c` and shell control words, so a wrapped
+  command still needs its steps; `service NAME restart` counts as a systemctl
+  action; so do `qm guest exec`, `docker`/`podman exec`, `nsenter` and
+  `chroot`. Running a script with `--help` still runs it. A list after a
+  lead-in such as "Run these scripts in order:" is read as commands, and so is
+  any fence when the lead-in's last clause asks to run it ("Execute this on
+  pve:"). Put commands shown only as examples in `text` fences with no
+  "Run ...:" lead-in, or introduce a list or fence of forbidden commands with
+  a lead-in that ends in a colon and negates running exactly what follows, such
+  as "Do not run any of these:" or "Forbidden commands (never run):". "Never
+  use sudo for the following:", "Do not run these as root:" and "Do not
+  forget to run these:" are not prohibitions, and "Don't hesitate to" or "No
+  need to wait" never negate the instruction after them. A negation covers a
+  comma list of bare verbs ("Do not start, stop, enable or restart any
+  unit"). Read-only `systemctl`
+  commands, descriptive sentences ("systemd can restart the unit"), lone file
+  paths in a list, and ordinary references to systemd do not require a
+  listing. A refusal names every uncovered target. The check validates the
+  listing's shape and matching targets. The coordinator verifies the
+  substance of the listed steps before launch.
 - **Direct launches.** Run
   `python3 scripts/worker-records.py check-brief --worker-brief --run-dir "$RUN_DIR" [--manifest MANIFEST.json --job-id JOB_ID] BRIEF.md`.
   `--worker-brief` needs an assignment authority: `--run-dir`, or

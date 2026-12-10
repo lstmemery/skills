@@ -86,7 +86,7 @@ same check to the task file against its manifest job and refuse launch on any
 error; set `structured_brief: true` on the job so a prose task cannot replace
 this brief:
 
-```sh
+```text
 python3 scripts/worker-records.py check-brief --worker-brief \
   --run-dir "{{run-dir}}" --manifest "{{manifest-path}}" --job-id "{{job-id}}" \
   "{{brief-path}}"
