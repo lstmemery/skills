@@ -83,12 +83,22 @@ side is right.
   a timer, list what it schedules and what the triggered service runs in a
   `steps inspected:` section. Use that section for any other target the helper
   output does not cover, including a standalone script. Include the actual
-  steps in the section. The check recognizes explicit instructions and common
-  command forms in prose and shell fences. Put commands shown only as examples
-  in `text` fences. Read-only `systemctl` commands and ordinary references to
-  systemd do not require a listing. The check validates the listing's shape
-  and matching targets. The coordinator verifies the substance of the listed
-  steps before launch.
+  steps in the section and name each target it covers (`deploy.sh`,
+  `backup.service`, or the unit's base name); a section covers only the targets
+  it names, and `none`, `TBD`, or an empty label covers nothing. A pasted
+  listing may sit in any fence or in prose; it is read as evidence, never as
+  commands. The check reads each sentence and clause of prose ("If the tests
+  pass, run ...", "Restart the nginx service and ...") and unwraps `ssh`,
+  `sudo`, `env`, `VAR=value`, `timeout`, `nohup`, `sh -c` and shell control
+  words, so a wrapped command still needs its steps. Running a script with
+  `--help` still runs it. Put commands shown only as examples in `text` fences,
+  or introduce a list or fence of forbidden commands with a lead-in that ends
+  in a colon, such as "Do not run any of these:". Read-only `systemctl`
+  commands, descriptive sentences ("systemd can restart the unit") and ordinary
+  references to systemd do not require a listing. A refusal names every
+  uncovered target. The check validates the listing's shape and matching
+  targets. The coordinator verifies the substance of the listed steps before
+  launch.
 - **Direct launches.** Run
   `python3 scripts/worker-records.py check-brief --worker-brief --run-dir "$RUN_DIR" [--manifest MANIFEST.json --job-id JOB_ID] BRIEF.md`.
   `--worker-brief` needs an assignment authority: `--run-dir`, or

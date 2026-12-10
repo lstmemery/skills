@@ -146,7 +146,11 @@ class WorkerBriefCommandTest(unittest.TestCase):
                 content = render(self.record(), task=task + "\n", extra=listing)
                 self.assert_rejected(content, "script execution requires inspected steps",
                                      "--run-dir", str(self.run_dir))
-                process = self.check(content + "\n**Steps inspected:** the script reads the local fixture.\n",
+                # A section that names no target covers nothing (P7).
+                self.assert_rejected(content + "\n**Steps inspected:** the script reads the local fixture.\n",
+                                     "no 'steps inspected:' section names it", "--run-dir", str(self.run_dir))
+                process = self.check(content + "\n**Steps inspected:** backup.sh, tools/digest.py and the "
+                                     "backup script read the local fixture.\n",
                                      "--run-dir", str(self.run_dir))
                 self.assertEqual(process.returncode, 0, process.stderr)
 
@@ -619,7 +623,8 @@ class WorkerBriefLaunchTest(unittest.TestCase):
         for first, second in pairs:
             with self.subTest(first=first, second=second):
                 self.use_brief(render(self.record(), task=first + "\n" + second + "\n",
-                                      extra="\nSteps inspected: each fixture script reads input.txt and prints its label.\n"),
+                                      extra="\nSteps inspected: VerifyScopedOutput.py and verifyscopedoutput.py "
+                                            "each read input.txt and print their label.\n"),
                                **self.identity(), structured_brief=True)
                 code, result = self.call(preview=True)
                 self.assertEqual(code, 0, result)
@@ -794,6 +799,202 @@ class WorkerBriefLaunchTest(unittest.TestCase):
         code, result = self.call(preview=True)
         self.assertNotEqual(code, 0)
         self.assertIn("candidate_branch requires writes_repository=true", result["message"])
+
+
+LISTING = ("unit-steps output v1\nUnit steps: backup.service\nExecStart=/srv/backup.sh\n"
+           "  Script /srv/backup.sh:\n    1: restic backup /data\n")
+
+
+def side_effects(body):
+    """Inspected-steps issues for a task body (fixtures from review a1-review-1439b)."""
+    return worker_brief._side_effect_issues(worker_brief.BriefLines("# Task\n\n" + body))
+
+
+class InspectedStepsDetectionTest(unittest.TestCase):
+    """One regression test per a1-review-1439b reproducer, plus the mention cases around it."""
+
+    def assert_refused(self, body, *targets):
+        issues = side_effects(body)
+        self.assertTrue(issues, body)
+        for target in targets:
+            self.assertTrue(any(f"inspected steps for {target}" in issue for issue in issues), issues)
+        return issues
+
+    def assert_admitted(self, body):
+        self.assertEqual(side_effects(body), [], body)
+
+    # P1: paraphrased authorizations.
+    def test_p1_second_sentence_on_a_line_is_refused(self):  # fn01
+        self.assert_refused("Read the README first. Run `./deploy.sh` afterwards.\n", "./deploy.sh")
+
+    def test_p1_leading_subordinate_clause_is_refused(self):  # fn02
+        self.assert_refused("If the tests pass, run the deploy script.\n", "'the deploy script'")
+        self.assert_refused("Once merged, restart backup.service.\n", "backup.service")
+
+    def test_p1_unit_phrase_followed_by_and_is_refused(self):  # fn06
+        self.assert_refused("Restart the nginx service and confirm it is healthy.\n", "'the nginx service'")
+
+    def test_p1_conjoined_unit_verbs_are_refused(self):  # fn07
+        self.assert_refused("Enable and start backup.timer.\n", "backup.timer")
+        self.assert_refused("Restart a.service and b.service.\n", "a.service", "b.service")
+
+    def test_p1_use_systemctl_to_is_refused(self):  # fn09
+        self.assert_refused("Use systemctl to restart backup.service.\n", "backup.service")
+
+    def test_p1_multiword_unit_phrase_is_refused(self):  # fn16
+        self.assert_refused("Start the Vikunja MCP service.\n", "'the Vikunja MCP service'")
+
+    def test_p1_also_prefix_is_refused(self):  # fn17
+        self.assert_refused("Then also restart backup.service.\n", "backup.service")
+
+    def test_p1_continuation_after_an_unrelated_instruction_is_refused(self):
+        self.assert_refused("Build the docs and run `./deploy.sh`.\n", "./deploy.sh")
+        self.assert_refused("Run `./a.sh`, `./b.sh`, and `./c.sh`.\n", "./a.sh", "./b.sh", "./c.sh")
+
+    # P2: wrapped commands.
+    def test_p2_ssh_remote_command_is_refused(self):  # fn03
+        self.assert_refused("Run `ssh pve systemctl restart backup.service`.\n", "backup.service")
+        self.assert_refused("Run `ssh -p 2222 root@pve 'systemctl restart backup.service && ./x.sh'`.\n",
+                            "backup.service", "./x.sh")
+
+    def test_p2_sudo_with_options_is_refused(self):  # fn04
+        self.assert_refused("```sh\nsudo -n systemctl start backup.service\n```\n", "backup.service")
+        self.assert_refused("```sh\nsudo -u svc -- systemctl start backup.service\n```\n", "backup.service")
+
+    def test_p2_environment_assignment_prefix_is_refused(self):  # fn05
+        self.assert_refused("```sh\nXDG_RUNTIME_DIR=/run/user/1000 systemctl --user start backup.service\n```\n",
+                            "backup.service")
+
+    def test_p2_shell_control_structures_are_refused(self):  # fn10
+        issues = self.assert_refused(
+            "```sh\nfor u in backup.service; do systemctl --user restart \"$u\"; done\n"
+            "if true; then ./deploy.sh; fi\n```\n", "./deploy.sh")
+        self.assertTrue(any("a target the brief does not name" in issue for issue in issues), issues)
+
+    def test_p2_shell_dash_c_payload_is_refused(self):  # fn11
+        self.assert_refused("```sh\nbash -c 'systemctl --user start backup.service'\n```\n", "backup.service")
+        self.assert_refused("```sh\nsh -lc './deploy.sh --prod'\n```\n", "./deploy.sh")
+
+    def test_p2_timeout_nohup_and_env_wrappers_are_refused(self):  # fn12
+        for line in ("timeout 60 ./deploy.sh", "nohup ./deploy.sh", "env FOO=1 ./deploy.sh",
+                     "timeout -s KILL 5m ./deploy.sh", "nice -n 5 ./deploy.sh", "(cd /srv && ./deploy.sh)",
+                     "env -S './deploy.sh --prod'"):
+            with self.subTest(line=line):
+                self.assert_refused(f"```sh\n{line}\n```\n", "./deploy.sh")
+
+    def test_p2_extensionless_script_path_is_refused(self):  # fn13
+        self.assert_refused("Run `~/bin/deploy`.\n", "~/bin/deploy")
+        self.assert_admitted("Run `/usr/bin/env --version`.\n")
+
+    def test_p2_dot_source_is_refused(self):  # fn20 / S1
+        self.assert_refused("```sh\n. /srv/env.sh\n. ./deploy.sh\n```\n", "/srv/env.sh", "./deploy.sh")
+
+    # P3: systemctl actions that start or enable a unit.
+    def test_p3_restart_variants_and_reenable_are_refused(self):  # fn08
+        for action in ("reload-or-restart", "try-restart", "try-reload-or-restart", "reenable",
+                       "condrestart", "force-reload", "isolate", "preset"):
+            with self.subTest(action=action):
+                self.assert_refused(f"Run `systemctl --user {action} backup.service`.\n", "backup.service")
+        self.assert_refused("Run `systemctl --user enable --now backup.timer`.\n", "backup.timer")
+
+    # P4: false refusals.
+    def test_p4_bulleted_prohibition_list_is_admitted(self):  # fp01
+        self.assert_admitted("Do not run any of these:\n\n- `systemctl --user restart backup.service`\n"
+                             "- `./deploy.sh`\n")
+
+    def test_p4_prohibition_list_ends_at_the_next_paragraph(self):
+        self.assert_refused("Do not run any of these:\n\n- `./a.sh`\n\nRun `./deploy.sh`.\n", "./deploy.sh")
+        # An ordinary list after a colon is not a prohibition.
+        self.assert_refused("Do these in order:\n\n- `./deploy.sh`\n", "./deploy.sh")
+
+    def test_p4_listing_in_a_bare_fence_is_evidence_not_commands(self):  # fp02
+        self.assert_admitted(f"Restart backup.service.\n\n```\n{LISTING}```\n")
+        self.assert_admitted(f"Restart backup.service.\n\n```sh\n{LISTING}```\n")
+        self.assert_admitted(f"Restart backup.service.\n\n```text\n{LISTING}```\n")  # ctl01
+
+    def test_p4_command_after_a_listing_in_the_same_fence_is_still_checked(self):
+        self.assert_refused(f"Restart backup.service.\n\n```sh\n{LISTING}./other.sh\n```\n", "./other.sh")
+
+    def test_p4_forbidden_shell_fence_is_admitted(self):  # fp05
+        self.assert_admitted("Forbidden commands (never run):\n\n```sh\nsystemctl --user restart backup.service\n```\n")
+
+    def test_p4_mentions_are_admitted(self):  # fp03 and neighbours
+        self.assert_admitted(
+            "The timer will start backup.service nightly.\n"
+            "Systemd can restart the unit on failure; do not change that.\n"
+            "Systemd can restart the unit on failure and start backup.timer at boot.\n"
+            "Read `systemctl --user cat backup.service` output from the attached log only.\n"
+            "Never run `./a.sh`, `./b.sh`, or `./c.sh`.\n"
+            "Never stop or restart backup.service.\n"
+            "Do not restart the nginx service.\n"
+            "Start the review of the service docs.\n"
+            "Files to edit:\n\n- `tools/x.py`\n- `scripts/y.sh`\n")
+
+    def test_p4_script_help_still_counts_as_running_the_script(self):  # fp04: declined, see fixes.md
+        self.assert_refused("Run `./deploy.sh --help` to see its flags; do not run it otherwise.\n", "./deploy.sh")
+        self.assert_admitted("Run `./deploy.sh --help` to see its flags; do not run it otherwise.\n\n"
+                             "Steps inspected: deploy.sh parses its flags with getopts and prints usage on --help.\n")
+
+    def test_real_t1439b_spec_brief_is_admitted(self):  # fp06
+        self.assert_admitted(
+            "Extend the orchestrator's pre-launch brief validation (see\n"
+            "orchestrator/references/workers.md \"pre-launch brief validation\" and the validator script it\n"
+            "names) so a brief that authorizes starting/restarting/enabling a systemd unit or timer, or running\n"
+            "a script, must include an inspected step listing (the output shape of\n"
+            "/home/deadhand/agents/tools/unit-steps) or an explicit \"steps inspected:\" section; otherwise it is\n"
+            "refused with a clear message. Refresh skills locks if the repo requires it "
+            "(python3 /home/deadhand/agents/tools/skills-lock.py is for the agents repo).\n")
+
+    # P6: the refusal names every uncovered target.
+    def test_p6_refusal_names_each_uncovered_target_and_line(self):  # msg01
+        issues = side_effects("```sh\nsystemctl --user restart backup.service cleanup.service\n```\n\n"
+                              "```text\nunit-steps output v1\nUnit steps: backup.service\n"
+                              "ExecStart=/usr/bin/backup\n```\n\nRun `./deploy.sh`.\n")
+        self.assertEqual(len(issues), 2, issues)
+        self.assertIn("line 4: systemctl action requires inspected steps for cleanup.service", issues[0])
+        self.assertIn("covers only backup.service", issues[0])
+        self.assertNotIn("for backup.service", issues[0])
+        self.assertIn("line 13: script execution requires inspected steps for ./deploy.sh", issues[1])
+
+    # P7: 'steps inspected:' sections must list steps and name what they cover.
+    def test_p7_placeholder_section_is_refused(self):  # fn14
+        # A label must put its colon right after 'steps inspected'.
+        self.assert_refused("Run `./deploy.sh`.\n\nSteps inspected by deploy.sh owner: later.\n", "./deploy.sh")
+        for placeholder in ("none", "N/A", "TBD", "yes", "-"):
+            with self.subTest(placeholder=placeholder):
+                issues = self.assert_refused(f"Run `./deploy.sh`.\n\nSteps inspected: {placeholder}\n",
+                                             "./deploy.sh")
+                self.assertIn("section at line 5 lists no steps", issues[0])
+
+    def test_p7_section_covers_only_the_targets_it_names(self):  # fn15
+        self.assert_refused("Run `./report.sh`.\nThen run `systemctl --user restart backup.service`.\n\n"
+                            "Steps inspected: report.sh prints the disk usage table.\n", "backup.service")
+        self.assert_admitted("Run `./report.sh`.\nThen run `systemctl --user restart backup.service`.\n\n"
+                             "Steps inspected: report.sh prints the disk usage table; backup.service runs "
+                             "/srv/backup.sh, which calls restic backup.\n")
+
+    def test_p7_empty_label_followed_by_a_paragraph_is_refused(self):  # fn18
+        self.assert_refused("Run `./deploy.sh`.\n\n**Steps inspected:**\n\nReport the result.\n", "./deploy.sh")
+        self.assert_admitted("Run `./deploy.sh`.\n\n**Steps inspected:**\n\n- deploy.sh rsyncs build/ to /srv/app.\n")
+        self.assert_admitted("Run `./deploy.sh`.\n\n## Steps inspected\n\ndeploy.sh rsyncs build/ to /srv/app.\n")
+
+    def test_steps_inspected_section_names_a_unit_by_its_stem(self):
+        self.assert_admitted("Restart the nginx service.\n\nSteps inspected: nginx reloads its config "
+                             "from /etc/nginx.\n")
+        self.assert_admitted(f"Restart the backup service.\n\n```text\n{LISTING}```\n")
+
+    def test_probe_output_is_stable_across_hash_seeds(self):
+        body = ("Read the README first. Run `./deploy.sh` afterwards.\n"
+                "```sh\nsystemctl --user restart b.service a.service \"$u\"\n```\n")
+        script = ("import sys; sys.path.insert(0, sys.argv[1]); from herdr_jobs import worker_brief as wb; "
+                  "print(wb._side_effect_issues(wb.BriefLines(sys.argv[2])))")
+        outputs = set()
+        for seed in ("0", "1", "2"):
+            process = subprocess.run([sys.executable, "-I", "-c", script, str(PACKAGE / "scripts"), body],
+                                     capture_output=True, text=True, timeout=30, check=True,
+                                     env={"PYTHONHASHSEED": seed})
+            outputs.add(process.stdout)
+        self.assertEqual(len(outputs), 1, outputs)
 
 
 if __name__ == "__main__":
