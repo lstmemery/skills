@@ -72,6 +72,18 @@ class JailBriefPreflightTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertIn("BRIEF OK:", process.stdout)
 
+    def test_check_brief_refuses_uninspected_unit_action(self):
+        # #686 P5: check-brief --jail runs the inspected-steps gate as well.
+        brief = self.make_brief()
+        brief.write_text(brief.read_text(encoding="utf-8")
+                         + "\n## Task\n\nRestart backup.service after the import.\n", encoding="utf-8")
+
+        process = self.call(brief)
+
+        self.assertEqual(process.returncode, 1, process.stdout)
+        self.assertNotIn("BRIEF OK", process.stdout)
+        self.assertIn("systemd unit action requires inspected steps for backup.service", process.stderr)
+
     def test_check_brief_agrees_with_launch_check_on_absolute_work_entries(self):
         from pathlib import PurePosixPath
         sys.path.insert(0, str(PACKAGE / "scripts"))

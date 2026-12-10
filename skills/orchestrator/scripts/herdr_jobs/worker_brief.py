@@ -159,6 +159,16 @@ CONTAINER_EXEC_OPTIONS_WITH_VALUES = frozenset(("-e", "--env", "--env-file", "-u
 NSENTER_OPTIONS_WITH_VALUES = frozenset(("-t", "--target", "-S", "--setuid", "-G", "--setgid",
                                          "-r", "--root", "-w", "--wd"))
 CHROOT_OPTIONS_WITH_VALUES = frozenset(("--userspec", "--groups"))
+# qm guest exec VMID [--timeout N] [--synchronous 0|1] [--pass-stdin 0|1] [--] CMD.
+QM_GUEST_EXEC_OPTIONS_WITH_VALUES = frozenset(("--timeout", "--synchronous", "--pass-stdin"))
+# docker/podman compose [global opts] exec [opts] SERVICE CMD (also docker-compose/podman-compose).
+COMPOSE_GLOBAL_OPTIONS_WITH_VALUES = frozenset(("-f", "--file", "-p", "--project-name", "--profile",
+                                                "--env-file", "--project-directory", "--ansi", "--progress",
+                                                "--parallel"))
+COMPOSE_EXEC_OPTIONS_WITH_VALUES = frozenset(("-e", "--env", "-u", "--user", "-w", "--workdir", "--index"))
+# machinectl [opts] shell [opts] [USER@]NAME [PATH [ARGS...]].
+MACHINECTL_OPTIONS_WITH_VALUES = frozenset(("-M", "--machine", "-H", "--host", "--uid", "-E", "--setenv",
+                                            "-p", "--property"))
 # su and runuser take a shell command string with -c, like sh -c.
 SU_OPTIONS_WITH_VALUES = frozenset(("-u", "--user", "-g", "--group", "-G", "--supp-group", "-s",
                                     "--shell", "-w", "--whitelist-environment"))
@@ -247,6 +257,12 @@ HESITATION = re.compile(
 # ("Do not start, stop, enable or restart X"); "Without delay, restart X" does not.
 NEGATED_VERB_END = re.compile(
     r"\b(?:re-?start|start|stop|reload|re-?enable|enable|disable|mask|run|execute|invoke)\s*$", re.IGNORECASE)
+# A negation that governs a verb directly ("Do not edit the config, restart, or enable
+# any unit"; "You must not ..." leaves "not ..."): a bare unit or execution verb after
+# its clause joins the negated list. "Without delay, ..." and "No ..." do not.
+STRICT_NEGATION = re.compile(
+    r"^(?:never|not|do not|don'?t|must not|mustn'?t|should not|shouldn'?t|may not|cannot|can'?t)\b",
+    re.IGNORECASE)
 # A clause that is a single bare verb, as in the list "do not start, stop, enable or restart X".
 BARE_VERB = re.compile(r"[A-Za-z][\w-]*")
 # The last clause of a colon lead-in that asks the worker to run what follows.
@@ -693,7 +709,10 @@ def _inspected_sections(lines):
                 body.append(step)
                 previous = next_number
         joined = "\n".join(body)
-        words = re.findall(r"[\w./~@-]+", _markdown_line(joined).lower())
+        # List markers are dropped line by line, so "- TBD for deploy.sh ..." under an
+        # empty label starts with its placeholder word, not with "-".
+        words = re.findall(r"[\w./~@-]+", "\n".join(
+            _markdown_line(part) for part in joined.splitlines()).lower())
         # A placeholder first word always marks a placeholder ("TBD: will paste
         # ..."), except that "none"/"nothing" may begin a real sentence ("none of
         # deploy.sh's steps touch the network; it runs ..."), so only a short such
@@ -778,7 +797,8 @@ def _unwrap(words):
     ``payload`` is a nested command string (an ssh remote command, the
     ``-c`` string of su, runuser or flock, or ``env -S``) that is checked as a
     command line of its own. ``pct exec VMID``, ``qm guest exec VMID``,
-    ``lxc-attach [-n] NAME``, ``docker``/``podman exec CONTAINER``, ``nsenter``,
+    ``lxc-attach [-n] NAME``, ``docker``/``podman exec CONTAINER``,
+    ``docker compose exec SERVICE``, ``machinectl shell NAME``, ``nsenter``,
     ``chroot ROOT``,
     ``runuser -u USER``, ``flock FILE`` and ``uv``/``poetry``/``pipenv run`` are
     stripped like the option-only wrappers.
@@ -815,13 +835,26 @@ def _unwrap(words):
         elif name == "qm":
             if words[1:3] != ["guest", "exec"]:
                 return [], None
-            words = _skip_options(words[4:], frozenset(("--timeout",)))
+            words = _skip_options(words[4:], QM_GUEST_EXEC_OPTIONS_WITH_VALUES)
             if words[:1] == ["--"]:
                 words = words[1:]
+        elif ((name in ("docker", "podman") and words[1:2] == ["compose"])
+              or name in ("docker-compose", "podman-compose")):
+            rest = _skip_options(words[2 if words[1:2] == ["compose"] else 1:],
+                                 COMPOSE_GLOBAL_OPTIONS_WITH_VALUES)
+            if rest[:1] != ["exec"]:
+                return [], None
+            words = _skip_options(rest[1:], COMPOSE_EXEC_OPTIONS_WITH_VALUES)[1:]
         elif name in ("docker", "podman"):
             if words[1:2] != ["exec"]:
                 return [], None
             words = _skip_options(words[2:], CONTAINER_EXEC_OPTIONS_WITH_VALUES)[1:]
+        elif name == "machinectl":
+            rest = _skip_options(words[1:], MACHINECTL_OPTIONS_WITH_VALUES)
+            if rest[:1] != ["shell"]:
+                return [], None
+            # Drop the machine operand; the command follows it.
+            words = _skip_options(rest[1:], MACHINECTL_OPTIONS_WITH_VALUES)[1:]
         elif name == "nsenter":
             words = _skip_options(words[1:], NSENTER_OPTIONS_WITH_VALUES)
         elif name == "chroot":
@@ -913,8 +946,26 @@ def _command_actions(text, explicit, shell_syntax=True, depth=0):
         elif explicit == "code" and not arguments:
             # A lone path in inline code ("- `./deploy.sh`") is a file reference.
             continue
-        elif script := _script_path(program, arguments, True if explicit == "code" else explicit):
-            yield SCRIPT_ACTION, {script}
+        else:
+            if script := _script_path(program, arguments, True if explicit == "code" else explicit):
+                yield SCRIPT_ACTION, {script}
+            if units := _after_double_dash(arguments):
+                yield "systemctl action", units
+
+
+def _after_double_dash(arguments):
+    """Units of a systemctl command after a literal ``--`` of an unlisted wrapper.
+
+    ``kubectl exec app -- systemctl restart X``, ``incus exec 114 -- ...`` and
+    similar wrappers are not enumerated; whatever follows their ``--`` is read
+    as a command (after the usual wrappers such as sudo) when it is systemctl.
+    """
+    if "--" not in arguments:
+        return set()
+    tail, _ = _unwrap(arguments[arguments.index("--") + 1:])
+    if tail and Path(tail[0]).name == "systemctl":
+        return _systemctl_units(tail[1:])
+    return set()
 
 
 def _prose_clauses(line):
@@ -979,7 +1030,7 @@ def _clause_states(line, lead=None):
     ``lead`` is the state of a colon lead-in that introduces this line as a
     list item ("Run these scripts in order:").
     """
-    previous, pending, negated_tail = lead, None, ""
+    previous, pending, negated_tail, negated_head = lead, None, "", ""
     for index, (kind, clause) in enumerate(_prose_clauses(line)):
         plain = _markdown_line(INSTRUCTION_PREFIX.sub("", clause.strip(), count=1)).strip(" .")
         if index and kind in ("sentence", "reset"):
@@ -988,8 +1039,11 @@ def _clause_states(line, lead=None):
             yield clause, previous, []
             continue
         elif (kind == "fresh" and previous == "negated" and BARE_VERB.fullmatch(plain)
-              and NEGATED_VERB_END.search(negated_tail)):
-            # "Do not start, stop, enable or restart ...": the negation spans the verb list.
+              and (NEGATED_VERB_END.search(negated_tail)
+                   or (NEGATED_VERB_END.fullmatch(plain) and STRICT_NEGATION.match(negated_head)))):
+            # "Do not start, stop, enable or restart ...": the negation spans the verb list,
+            # and "Do not edit the config, restart, or enable any unit" lists verbs after
+            # a negated clause with an object.
             negated_tail = plain
             yield clause, previous, []
             continue
@@ -998,7 +1052,7 @@ def _clause_states(line, lead=None):
             yield clause, previous, [("systemd unit action", {Phrase(f"the {pending} and {plain}")})]
             continue
         previous, actions = _clause_actions(clause, kind, previous)
-        negated_tail = plain if previous == "negated" else ""
+        negated_tail = negated_head = plain if previous == "negated" else ""
         if previous == "neutral" and not actions and (match := UNIT_PENDING.match(plain)):
             previous, pending = "pending", match[1]
         yield clause, previous, actions
@@ -1218,6 +1272,16 @@ def brief_issues(content, assignment=None):
     if declaration is not None and assignment is not None:
         issues.extend(assignment_issues(declaration, assignment))
     return declaration, issues
+
+
+def side_effect_issues(content):
+    """Inspected-steps issues for the brief text outside its declaration.
+
+    Plain ``check-brief`` reads the prose and fences; the declaration's
+    instruction fields are checked with it by ``brief_issues`` (``--worker-brief``
+    and the launch boundary).
+    """
+    return _side_effect_issues(BriefLines(content))
 
 
 def assignment_from_job(job):

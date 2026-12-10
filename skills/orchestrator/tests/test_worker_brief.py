@@ -1269,5 +1269,69 @@ class InspectedStepsRound4Test(InspectedStepsAssertions, unittest.TestCase):
                 self.assert_refused(f"```sh\n{line}\n```\n", "backup.service")
 
 
+
+class InspectedStepsFollowupTest(InspectedStepsAssertions, unittest.TestCase):
+    """Regression tests for #686: rvfx1439b review-r3 T3, T6 and review-r4 U1, U2 (probe names in comments)."""
+
+    # T3: a strict negation with an object, then a bare-verb list.
+    def test_t3_negated_object_then_verb_list_is_admitted(self):  # sa01
+        for body in ("Do not edit the config, restart, or enable any unit.\n",
+                     "Never touch the config, restart, or enable backup.service.\n",
+                     "You must not edit the config, restart, or enable any unit.\n"):
+            with self.subTest(body=body):
+                self.assert_admitted(body)
+
+    def test_t3_carry_needs_a_bare_unit_verb_and_a_strict_negation(self):  # ra05, F1 control
+        self.assert_refused("Do not edit the config, restart backup.service.\n", "backup.service")
+        self.assert_refused("Without delay, restart and enable backup.timer.\n", "backup.timer")
+        self.assert_refused("Avoid the config, restart, or enable backup.service.\n", "backup.service")
+        self.assert_refused("Do not edit the config, wait, or enable backup.service.\n", "backup.service")
+
+    # T6: unlisted wrappers; a systemctl command after a literal -- is checked.
+    def test_t6_compose_kubectl_incus_machinectl_are_refused(self):  # sc02, x03 line 2
+        for line, unit in (
+                ("docker compose exec app systemctl restart backup.service", "backup.service"),
+                ("docker compose -f ops.yml exec -T -u root app systemctl restart backup.service", "backup.service"),
+                ("docker-compose exec app sudo systemctl enable backup.timer", "backup.timer"),
+                ("kubectl exec app -- systemctl restart cleanup.service", "cleanup.service"),
+                ("kubectl exec -it app -c main -- sudo systemctl restart cleanup.service", "cleanup.service"),
+                ("incus exec 114 -- systemctl restart podly.service", "podly.service"),
+                ("lxc exec 114 -- /usr/bin/systemctl start podly.service", "podly.service"),
+                ("machinectl shell pve /usr/bin/systemctl restart sync.service", "sync.service"),
+                ("machinectl shell --uid root pve /usr/bin/systemctl restart sync.service", "sync.service")):
+            with self.subTest(line=line):
+                self.assert_refused(f"```sh\n{line}\n```\n", unit)
+
+    def test_t6_double_dash_reads_only_a_systemctl_action(self):
+        for line in ("kubectl exec app -- systemctl status cleanup.service",
+                     "kubectl exec app -- cat /etc/hostname",
+                     "grep -n -- systemctl notes.txt",
+                     "machinectl list",
+                     "docker compose ps"):
+            with self.subTest(line=line):
+                self.assert_admitted(f"```sh\n{line}\n```\n")
+
+    # U1: a placeholder written as the first list item under an empty label.
+    def test_u1_tbd_list_item_is_a_placeholder(self):  # ta03
+        issues = self.assert_refused("Run `./deploy.sh`.\n\nSteps inspected:\n\n"
+                                     "- TBD for deploy.sh, will paste the listing after reading it\n"
+                                     "- rsync and touch expected\n", "./deploy.sh")
+        self.assertIn("section at line 5 lists no steps", issues[0])
+
+    def test_u1_real_list_items_stay_admitted(self):
+        self.assert_admitted("Run `./deploy.sh`.\n\nSteps inspected:\n\n"
+                             "- deploy.sh runs rsync -a build/ /srv/app/\n- then touch /srv/app/.stamp\n")
+        self.assert_admitted("Run `./deploy.sh`.\n\nSteps inspected:\n\n"
+                             "- none of deploy.sh's steps touch the network; it runs rsync -a build/ /srv/app/\n")
+
+    # U2: qm guest exec options that take a value.
+    def test_u2_qm_guest_exec_value_options_are_refused(self):  # tb02
+        for line in ("qm guest exec 100 --synchronous 0 -- systemctl restart backup.service",
+                     "qm guest exec 100 --pass-stdin 1 --timeout 60 -- systemctl restart backup.service",
+                     "qm guest exec 100 --synchronous 0 systemctl restart backup.service"):
+            with self.subTest(line=line):
+                self.assert_refused(f"```sh\n{line}\n```\n", "backup.service")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -130,6 +130,20 @@ def check_brief_redaction(brief_path):
     return True
 
 
+def check_brief_side_effects(brief_path):
+    """Return the inspected-steps issues for a brief checked without --worker-brief.
+
+    The plain and --jail checks run the same unit/script gate as the launch
+    boundary, so a brief that authorizes an uninspected unit action or script
+    is never BRIEF OK.
+    """
+    try:
+        content = Path(brief_path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        return [f"cannot read brief at {brief_path}: {getattr(error, 'strerror', None) or error}"]
+    return worker_brief.side_effect_issues(content)
+
+
 def _manifest_assignment(manifest_path, job_id):
     """Project one manifest job, the coordinator's assignment record, for a brief check."""
     manifest_path = Path(manifest_path).absolute()
@@ -854,7 +868,8 @@ def build_parser():
     result_parser.add_argument("--repository-changes", action="store_true")
 
     brief_parser = commands.add_parser(
-        "check-brief", help="check brief redaction and optional jailed-task bundle preflight"
+        "check-brief",
+        help="check brief redaction, inspected steps, and optional jailed-task bundle preflight"
     )
     brief_parser.add_argument("brief", type=Path)
     brief_parser.add_argument(
@@ -952,12 +967,17 @@ def main(argv=None):
                     issues.extend(jail_brief.validate_jail_brief(args.brief, args.bundle_root))
                 return _report_brief(args.brief, issues, redaction_warning,
                                      "worker-brief declaration")
+            # --worker-brief already runs the inspected-steps gate through brief_issues.
+            issues = check_brief_side_effects(args.brief)
             if args.jail:
-                issues = jail_brief.validate_jail_brief(args.brief, args.bundle_root)
+                issues.extend(jail_brief.validate_jail_brief(args.brief, args.bundle_root))
                 return _report_brief(args.brief, issues, redaction_warning,
-                                     "jail inventory and bundle inputs")
+                                     "inspected steps, jail inventory and bundle inputs")
+            for issue in issues:
+                print(f"ERROR: {issue}", file=sys.stderr)
             if redaction_warning:
                 print(f"WARNING: {REDACTION_WARNING.format(brief=args.brief)}", file=sys.stderr)
+            if issues or redaction_warning:
                 return 1
             print(f"BRIEF OK: {args.brief}")
             return 0
