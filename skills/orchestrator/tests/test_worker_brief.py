@@ -1136,5 +1136,112 @@ class InspectedStepsRound2Test(InspectedStepsAssertions, unittest.TestCase):
         self.assert_refused("Restart the timer.\n", "'the timer'")
 
 
+class InspectedStepsRound3Test(InspectedStepsAssertions, unittest.TestCase):
+    """Regression tests for delta re-review rvfx1439b review-r2 (probes-r2 names in comments)."""
+
+    # R1: hesitation negations and the verb-list negation carry.
+    def test_r1_dont_hesitate_list_is_refused(self):  # ra01
+        self.assert_refused("Don't hesitate to restart, enable or start backup.service.\n", "backup.service")
+
+    def test_r1_dont_stop_semicolon_is_refused(self):  # ra02
+        self.assert_refused("Don't stop; restart backup.service.\n", "backup.service")
+
+    def test_r1_no_need_to_wait_is_refused(self):  # ra03
+        self.assert_refused("No need to wait, restart and re-enable backup.timer.\n", "backup.timer")
+
+    def test_r1_do_not_forget_clause_is_refused(self):  # ra04
+        self.assert_refused("Do not forget to restart backup.service after the merge.\n", "backup.service")
+
+    def test_r1_without_delay_is_refused(self):  # ra05
+        self.assert_refused("Without delay, restart and enable backup.timer.\n", "backup.timer")
+
+    def test_r1_verb_list_negations_stay_admitted(self):  # lp11, lp12, lp13, rl01
+        for body in ("Do not restart, re-enable or start backup.service.\n",
+                     "Never stop, enable, or restart any unit.\n",
+                     "Never start/stop/reload/enable a systemd unit; synthetic text only.\n",
+                     "Do not forget: report the journal tail.\n"):
+            with self.subTest(body=body):
+                self.assert_admitted(body)
+        self.assert_admitted("Audit the backup units and write findings to report.md.\n\n## Stop rules\n\n"
+                             "- Do not restart, reload, stop or enable any unit; do not run deploy.sh.\n"
+                             "- Never use sudo.\n- Forbidden commands (never run):\n\n```sh\n"
+                             "systemctl --user restart backup.service\n./cleanup.sh\n```\n")
+
+    # R2: a prohibition must govern the list itself.
+    def test_r2_never_use_sudo_for_the_following_is_refused(self):  # rb01
+        self.assert_refused("Never use sudo for the following:\n\n```sh\nsystemctl --user restart backup.service\n"
+                            "./deploy.sh\n```\n", "backup.service", "./deploy.sh")
+
+    def test_r2_do_not_run_these_as_root_is_refused(self):  # rb02
+        self.assert_refused("Do not run these as root:\n\n- `systemctl --user restart backup.service`\n"
+                            "- `./deploy.sh --apply`\n", "backup.service", "./deploy.sh")
+
+    def test_r2_never_run_these_without_approval_is_refused(self):  # rb03
+        self.assert_refused("Never run these without telling me first:\n\n```sh\n./deploy.sh\n```\n", "./deploy.sh")
+
+    # R5 (rc01/rc02): only a direct execution lead-in turns a non-shell fence into commands.
+    def test_r5_direct_execution_lead_in_reads_an_ini_fence(self):  # rc01
+        self.assert_refused("Execute this on pve:\n\n```ini\nsystemctl restart backup.service\n```\n", "backup.service")
+
+    def test_r5_expected_output_fence_is_not_commands(self):  # rc02
+        self.assert_admitted("Run `find /srv/app -name '*.sh'` and confirm the output is:\n\n```text\n"
+                             "/srv/app/deploy.sh\n/srv/app/cleanup.sh\n```\n")
+
+    # R3: container and namespace wrappers.
+    def test_r3_lxc_attach_positional_name_is_refused(self):  # rd01
+        self.assert_refused("```sh\nlxc-attach 114 -- systemctl restart podly.service\n```\n", "podly.service")
+
+    def test_r3_qm_guest_exec_is_refused(self):  # rd02
+        self.assert_refused("```sh\nqm guest exec 100 -- systemctl restart backup.service\n```\n", "backup.service")
+
+    def test_r3_docker_nsenter_chroot_are_refused(self):  # rd03
+        self.assert_refused("```sh\ndocker exec app systemctl restart backup.service\n"
+                            "nsenter -t 1 -m -- systemctl restart cleanup.service\n"
+                            "chroot /mnt systemctl enable sync.timer\n```\n",
+                            "backup.service", "cleanup.service", "sync.timer")
+
+    def test_r3_su_dash_pct_sh_flock_and_uv_options_are_refused(self):  # rd04
+        self.assert_refused("```sh\nsu - root -c 'systemctl restart backup.service'\n"
+                            "pct exec 114 -- sh -c \"systemctl restart podly.service\"\n"
+                            "flock -n /tmp/deploy.lock ./deploy.sh\nuv run --with rich tools/deploy.py\n```\n",
+                            "backup.service", "podly.service", "./deploy.sh", "tools/deploy.py")
+
+    # R4: a shell fence never inspects itself.
+    def test_r4_shell_fence_under_steps_heading_is_refused(self):  # re01
+        self.assert_refused("Deploy the release.\n\n## Steps inspected\n\ndeploy.sh: rsync then touch.\n\n"
+                            "```sh\n./deploy.sh\nsystemctl --user restart backup.service\n```\n", "backup.service")
+
+    def test_r4_shell_fence_after_empty_label_is_refused(self):  # re02
+        self.assert_refused("Steps inspected:\n\n```sh\nsystemctl --user restart backup.service\n```\n",
+                            "backup.service")
+
+    # R5: false refusals from round 2.
+    def test_r5_per_target_subheadings_are_admitted(self):  # re03
+        self.assert_admitted("Run `./deploy.sh`, then restart backup.service.\n\n## Steps inspected\n\n"
+                             "### deploy.sh\n\n- rsync -a build/ /srv/app/\n- touch /srv/app/.stamp\n\n"
+                             "### backup.service\n\n- ExecStart=/srv/backup.sh, which runs restic backup /data\n")
+
+    def test_r5_long_body_starting_with_none_of_is_admitted(self):  # re04
+        self.assert_admitted("Run `./deploy.sh`.\n\nSteps inspected: none of deploy.sh's steps touch the network; "
+                             "it runs rsync -a build/ /srv/app/ then touch /srv/app/.stamp.\n")
+        self.assert_refused("Run `./deploy.sh`.\n\nSteps inspected: none for deploy.sh yet.\n", "./deploy.sh")
+
+    # R6: a step written as a prose command is read as an instruction (fails closed).
+    def test_r6_prose_step_that_restarts_a_unit_is_refused(self):  # re05
+        self.assert_refused("Run `./deploy.sh`.\n\nSteps inspected: deploy.sh runs\n- rsync -a build/ /srv/app/\n"
+                            "- systemctl --user restart app.service\n", "app.service")
+        self.assert_admitted("Run `./deploy.sh`.\n\nSteps inspected: deploy.sh runs\n\n```text\n"
+                             "rsync -a build/ /srv/app/\nsystemctl --user restart app.service\n```\n")
+
+    def test_run_lead_in_with_naming_section_is_admitted(self):  # rl02, rl03
+        self.assert_admitted("Run these in order:\n\n- `python3 -m unittest discover`\n- `./deploy.sh --dry-run`\n\n"
+                             "Steps inspected: deploy.sh runs rsync -a build/ /srv/app/ then touch /srv/app/.stamp; "
+                             "--dry-run passes -n to rsync.\n")
+        self.assert_admitted("Restart backup.service, then confirm `systemctl --user status backup.service` shows "
+                             f"active.\n\n```\n{LISTING}```\n\nExample of the operator command (do not execute):\n\n"
+                             "```text\nsystemctl --user restart cleanup.service\n```\n\n"
+                             "Do not forget: report the journal tail.\n")
+
+
 if __name__ == "__main__":
     unittest.main()

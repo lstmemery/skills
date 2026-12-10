@@ -153,6 +153,12 @@ RUN_SUBCOMMAND_OPTIONS_WITH_VALUES = frozenset((
     "--with", "--with-requirements", "--python", "-p", "--project", "--directory", "--extra",
     "--group", "--env-file", "--package", "--index", "--index-url", "-C",
 ))
+# docker/podman exec [opts] CONTAINER CMD, nsenter [opts] [--] CMD, chroot [opts] ROOT CMD.
+CONTAINER_EXEC_OPTIONS_WITH_VALUES = frozenset(("-e", "--env", "--env-file", "-u", "--user", "-w",
+                                                "--workdir", "--detach-keys"))
+NSENTER_OPTIONS_WITH_VALUES = frozenset(("-t", "--target", "-S", "--setuid", "-G", "--setgid",
+                                         "-r", "--root", "-w", "--wd"))
+CHROOT_OPTIONS_WITH_VALUES = frozenset(("--userspec", "--groups"))
 # su and runuser take a shell command string with -c, like sh -c.
 SU_OPTIONS_WITH_VALUES = frozenset(("-u", "--user", "-g", "--group", "-G", "--supp-group", "-s",
                                     "--shell", "-w", "--whitelist-environment"))
@@ -219,14 +225,28 @@ PLACEHOLDER_FIRST_WORDS = frozenset(("none", "n/a", "na", "tbd", "todo", "pendin
                                      "skipped", "later", "unknown"))
 # The last clause of a colon lead-in that forbids running what follows: a negation
 # directly governing an execution verb, or a "forbidden ..." label.
+# The negated verb must govern the list itself and end the lead-in: "Do not run
+# any of these:" qualifies, "Never use sudo for the following:" and "Do not run
+# these as root:" do not.
 PROHIBITION_CLAUSE = re.compile(
     r"^(?:(?:never|do not|don'?t|must not|mustn'?t|should not|shouldn'?t|may not|cannot|can'?t)\s+(?:ever\s+)?"
-    r"(?:" + EXECUTION_VERB + r"|start|restart|enable|use|call|type)"
-    r"|(?:forbidden|prohibited|disallowed|banned|off-limits))\b",
+    r"(?:" + EXECUTION_VERB + r"|start|restart|enable|type)\s+(?:any\s+of\s+)?(?:these|this|the\s+following|them)"
+    r"(?:\s+(?:commands?|units?|scripts?))?\s*$"
+    r"|(?:forbidden|prohibited|disallowed|banned|off-limits)\b)",
     re.IGNORECASE,
 )
 # Phrases that negate hesitation, not the action ("Do not forget to run these:").
 NOT_A_PROHIBITION = re.compile(r"\b(?:forget|hesitate|fail|neglect|skip|wait)\s+to\b", re.IGNORECASE)
+# A negated hesitation at the start of a clause ("Don't hesitate to restart X",
+# "No need to wait"); the rest of the clause is read as an ordinary instruction.
+HESITATION = re.compile(
+    r"^(?:do not|don'?t|never|no need to)\s+(?:forget|hesitate|fail|neglect|wait|delay)(?:\s+to)?\b[\s,]*",
+    re.IGNORECASE,
+)
+# A negated clause that ends in a verb starts a verb list the negation spans
+# ("Do not start, stop, enable or restart X"); "Without delay, restart X" does not.
+NEGATED_VERB_END = re.compile(
+    r"\b(?:re-?start|start|stop|reload|re-?enable|enable|disable|mask|run|execute|invoke)\s*$", re.IGNORECASE)
 # A clause that is a single bare verb, as in the list "do not start, stop, enable or restart X".
 BARE_VERB = re.compile(r"[A-Za-z][\w-]*")
 # The last clause of a colon lead-in that asks the worker to run what follows.
@@ -612,19 +632,23 @@ def _listings(lines):
 def _inspected_sections(lines):
     """Return ``(bodies, placeholders)`` for 'steps inspected' sections.
 
-    A heading section runs to the next heading of any level. A label line
+    A heading section runs to the next heading of the same or a higher level,
+    so per-target subheadings stay inside it. A label line
     ('Steps inspected: ...') covers its own text and the lines that continue
     it, or, when the label stands alone, the list or fence that follows it.
     Instruction lines never belong to a section, so an instruction cannot name
     its own targets as inspected. A body that names nothing ('none', 'TBD', an
-    empty label, 'none for deploy.sh yet') is reported by line number in
-    ``placeholders`` and covers no target.
+    empty label, a short body such as 'none for deploy.sh yet') is reported by
+    line number in ``placeholders`` and covers no target.
     """
     numbered = sorted(lines.prose + lines.other_fenced)
     fenced = {number for number, _ in lines.other_fenced}
+    # Every line the brief asks the worker to run, shell fences included.
+    instructions = {int(location[5:]) for location, line, shell in _instruction_lines(lines, None)
+                    if any(True for _ in _line_actions(line, shell=shell))}
 
     def instruction(number, step):
-        return number not in fenced and any(True for _ in _line_actions(step))
+        return number in instructions
 
     bodies, placeholders = [], []
     for index, (number, raw) in enumerate(numbered):
@@ -639,8 +663,10 @@ def _inspected_sections(lines):
         body = [match[1]]
         following = numbered[index + 1:]
         if heading:
+            level = len(heading[1])
             for next_number, step in following:
-                if next_number not in fenced and HEADING.match(_markdown_line(step).strip()):
+                nested = next_number not in fenced and HEADING.match(_markdown_line(step).strip())
+                if nested and len(nested[1]) <= level:
                     break
                 if not instruction(next_number, step):
                     body.append(step)
@@ -668,8 +694,11 @@ def _inspected_sections(lines):
                 previous = next_number
         joined = "\n".join(body)
         words = re.findall(r"[\w./~@-]+", _markdown_line(joined).lower())
+        # A placeholder first word marks a short body ("none for deploy.sh yet"),
+        # not a real one ("none of deploy.sh's steps touch the network; it runs ...").
         if (len(words) < 2 or " ".join(words).strip(" .") in PLACEHOLDER_STEPS
-                or words[0].strip(".,;:") in PLACEHOLDER_FIRST_WORDS):
+                or (words[0].strip(".,;:") in PLACEHOLDER_FIRST_WORDS
+                    and (len(words) <= 5 or words[1].strip(".,;:") in ("for", "yet", "so", "-", "")))):
             placeholders.append(number)
         else:
             bodies.append(joined)
@@ -745,7 +774,9 @@ def _unwrap(words):
 
     ``payload`` is a nested command string (an ssh remote command, the
     ``-c`` string of su, runuser or flock, or ``env -S``) that is checked as a
-    command line of its own. ``pct exec VMID``, ``lxc-attach -n NAME``,
+    command line of its own. ``pct exec VMID``, ``qm guest exec VMID``,
+    ``lxc-attach [-n] NAME``, ``docker``/``podman exec CONTAINER``, ``nsenter``,
+    ``chroot ROOT``,
     ``runuser -u USER``, ``flock FILE`` and ``uv``/``poetry``/``pipenv run`` are
     stripped like the option-only wrappers.
     """
@@ -775,6 +806,23 @@ def _unwrap(words):
                 words = words[1:]
         elif name == "lxc-attach":
             words = _skip_options(words[1:], LXC_ATTACH_OPTIONS_WITH_VALUES)
+            if words and "--" in words:
+                # A positional container name ("lxc-attach 114 -- CMD").
+                words = words[words.index("--") + 1:]
+        elif name == "qm":
+            if words[1:3] != ["guest", "exec"]:
+                return [], None
+            words = [word for word in words[4:] if not word.startswith("--timeout")]
+            if words[:1] == ["--"]:
+                words = words[1:]
+        elif name in ("docker", "podman"):
+            if words[1:2] != ["exec"]:
+                return [], None
+            words = _skip_options(words[2:], CONTAINER_EXEC_OPTIONS_WITH_VALUES)[1:]
+        elif name == "nsenter":
+            words = _skip_options(words[1:], NSENTER_OPTIONS_WITH_VALUES)
+        elif name == "chroot":
+            words = _skip_options(words[1:], CHROOT_OPTIONS_WITH_VALUES)[1:]
         elif name == "flock":
             if (command := _command_option(words[1:])) is not None:
                 return [], command
@@ -887,6 +935,10 @@ def _clause_actions(clause, kind, previous):
     sentence, or the state of the lead-in a list item belongs to.
     """
     text = INSTRUCTION_PREFIX.sub("", clause.strip(), count=1).strip()
+    if hesitation := HESITATION.match(text):
+        text = text[hesitation.end():]
+        if not text:
+            return "neutral", []
     if NEGATION.match(text):
         return "negated", []
     if verb := EXECUTION_PREFIX.match(text):
@@ -924,7 +976,7 @@ def _clause_states(line, lead=None):
     ``lead`` is the state of a colon lead-in that introduces this line as a
     list item ("Run these scripts in order:").
     """
-    previous, pending = lead, None
+    previous, pending, negated_tail = lead, None, ""
     for index, (kind, clause) in enumerate(_prose_clauses(line)):
         plain = _markdown_line(INSTRUCTION_PREFIX.sub("", clause.strip(), count=1)).strip(" .")
         if index and kind in ("sentence", "reset"):
@@ -932,8 +984,10 @@ def _clause_states(line, lead=None):
         elif kind == "cont" and previous in ("negated", "descriptive"):
             yield clause, previous, []
             continue
-        elif kind == "fresh" and previous == "negated" and BARE_VERB.fullmatch(plain):
+        elif (kind == "fresh" and previous == "negated" and BARE_VERB.fullmatch(plain)
+              and NEGATED_VERB_END.search(negated_tail)):
             # "Do not start, stop, enable or restart ...": the negation spans the verb list.
+            negated_tail = plain
             yield clause, previous, []
             continue
         elif kind == "cont" and previous == "pending" and PHRASE_TAIL.match(plain):
@@ -941,6 +995,7 @@ def _clause_states(line, lead=None):
             yield clause, previous, [("systemd unit action", {Phrase(f"the {pending} and {plain}")})]
             continue
         previous, actions = _clause_actions(clause, kind, previous)
+        negated_tail = plain if previous == "negated" else ""
         if previous == "neutral" and not actions and (match := UNIT_PENDING.match(plain)):
             previous, pending = "pending", match[1]
         yield clause, previous, actions
@@ -963,7 +1018,12 @@ def _line_actions(line, *, shell=False):
 
 
 def _lead_in(raw):
-    """Classify a colon lead-in line: "prohibited", "run", "unit", or None.
+    """Classify a colon lead-in line as ``(kind, direct)``.
+
+    ``kind`` is "prohibited", "run", "unit", or None; ``direct`` is True when the
+    lead-in's last clause itself asks to run what follows ("Execute this on
+    pve:"), not only an earlier clause ("Run `find ...` and confirm the output
+    is:").
 
     A lead-in is prohibitive only when no clause authorizes anything and its
     last clause is a negation directly governing an execution verb ("Do not run
@@ -972,34 +1032,39 @@ def _lead_in(raw):
     """
     text = _markdown_line(raw).strip().rstrip("*_ ")
     if not text.endswith(":") or HEADING.match(text) or raw.lstrip().startswith(">"):
-        return None
+        return None, False
     states = list(_clause_states(text[:-1].strip()))
     if not states:
-        return None
+        return None, False
     last = INSTRUCTION_PREFIX.sub("", states[-1][0].strip(), count=1).strip()
     authorizing = [state for _, state, actions in states if state in ("run", "apply", "unit") or actions]
     if EXECUTION_LEAD.match(last):
-        return "unit" if re.match(UNIT_VERBS, last, re.IGNORECASE) else "run"
+        return ("unit" if re.match(UNIT_VERBS, last, re.IGNORECASE) else "run"), True
     if authorizing:
-        return "unit" if authorizing[-1] == "unit" else "run"
+        return ("unit" if authorizing[-1] == "unit" else "run"), False
     if PROHIBITION_CLAUSE.match(last) and not NOT_A_PROHIBITION.search(text):
-        return "prohibited"
-    return None
+        return "prohibited", True
+    return None, False
 
 
 def _lead_regions(lines):
-    """Map each line of a list or fence introduced by a colon lead-in to the lead-in's kind."""
+    """Map each line of a list or fence introduced by a colon lead-in to the lead-in's kind.
+
+    A fence belongs to a prohibitive or a direct execution lead-in only, so
+    expected output after "... and confirm the output is:" stays text.
+    """
     source = lines.source.splitlines()
     regions = {}
     for number, raw in lines.prose:
-        kind = _lead_in(raw)
+        kind, direct = _lead_in(raw)
         if kind is None:
             continue
         following = number + 1
         while following <= len(source) and not source[following - 1].strip():
             following += 1
         if following in lines.fence_bodies:
-            regions.update(dict.fromkeys(lines.fence_bodies[following], kind))
+            if direct:
+                regions.update(dict.fromkeys(lines.fence_bodies[following], kind))
             continue
         in_list = False
         while following <= len(source):
