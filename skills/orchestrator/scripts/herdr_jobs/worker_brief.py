@@ -70,12 +70,15 @@ INLINE_EMPHASIS = re.compile(r"(?<!\w)(\*+|_+)(?=\S)(.+?)(?<=\S)\1(?!\w)")
 # ("but", "then") starts an independent instruction; a continuation ("and",
 # "or") inherits the previous clause's negation or descriptive voice; a
 # sentence or fresh boundary (comma, colon, dash) starts a new clause that a
-# bare inline-code item joins only after an execution verb.
+# bare inline-code item joins only after an execution verb. A comma is told
+# apart from a colon or dash because only a comma continues a negated verb
+# series ("Do not start, stop or restart X"; not "Do not edit it: restart X").
 CLAUSE_BOUNDARY = re.compile(
     r"(?P<reset>(?:[,;.]\s+|\s+)(?:but|then|and then|after that)\s+)"
     r"|(?P<cont>,?\s+(?:and|or|&|and/or)\s+)"
     r"|(?P<sentence>[.!?;]+[)\"'*_]*(?:\s+|$))"
-    r"|(?P<fresh>[,:]\s+|\s+[-–—]{1,2}\s+)",
+    r"|(?P<comma>,\s+)"
+    r"|(?P<fresh>:\s+|\s+[-–—]{1,2}\s+)",
     re.IGNORECASE,
 )
 INSTRUCTION_PREFIX = re.compile(
@@ -176,6 +179,10 @@ SU_OPTIONS_WITH_VALUES = frozenset(("-u", "--user", "-g", "--group", "-G", "--su
 SERVICE_ACTIONS = frozenset(("start", "restart", "reload", "force-reload", "try-restart", "condrestart"))
 SSH_OPTIONS_WITH_VALUES = frozenset(("-B", "-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L",
                                      "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"))
+# Programs that print, search or page their arguments; a "--" among them ends
+# options, it does not introduce a command.
+NON_EXECUTING = frozenset(("echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "git", "man", "info",
+                           "cat", "less", "more", "head", "tail", "sed", "awk", "jq", "tee", "wc"))
 SHELL_OPTIONS_WITH_VALUES = frozenset(("-o", "+o", "-O", "+O", "--rcfile", "--init-file"))
 MAX_COMMAND_DEPTH = 4
 SYSTEMCTL_ACTIONS = frozenset((
@@ -263,6 +270,13 @@ NEGATED_VERB_END = re.compile(
 STRICT_NEGATION = re.compile(
     r"^(?:never|not|do not|don'?t|must not|mustn'?t|should not|shouldn'?t|may not|cannot|can'?t)\b",
     re.IGNORECASE)
+# Verbs that open each clause of a negated series closed by "or" ("Do not edit any
+# live file, run sync-context.sh, or start sessions"; "Do not install, link,
+# enable or start any unit").
+SERIES_VERB = re.compile(
+    r"(?:re-?start|start|stop|reload|re-?enable|enable|disable|mask|run|execute|invoke|install|uninstall"
+    r"|link|unlink|edit|modify|write|touch|delete|remove|push|merge|commit|deploy)\b", re.IGNORECASE)
+OR_CONTINUATION = re.compile(r"\bor\b", re.IGNORECASE)
 # A clause that is a single bare verb, as in the list "do not start, stop, enable or restart X".
 BARE_VERB = re.compile(r"[A-Za-z][\w-]*")
 # The last clause of a colon lead-in that asks the worker to run what follows.
@@ -949,35 +963,58 @@ def _command_actions(text, explicit, shell_syntax=True, depth=0):
         else:
             if script := _script_path(program, arguments, True if explicit == "code" else explicit):
                 yield SCRIPT_ACTION, {script}
-            if units := _after_double_dash(arguments):
-                yield "systemctl action", units
+            if explicit and name not in NON_EXECUTING and "--" in arguments:
+                yield from _after_double_dash(arguments, depth)
 
 
-def _after_double_dash(arguments):
-    """Units of a systemctl command after a literal ``--`` of an unlisted wrapper.
+def _after_double_dash(arguments, depth):
+    """Unit actions of the command after a literal ``--`` of an unlisted wrapper.
 
-    ``kubectl exec app -- systemctl restart X``, ``incus exec 114 -- ...`` and
-    similar wrappers are not enumerated; whatever follows their ``--`` is read
-    as a command (after the usual wrappers such as sudo) when it is systemctl.
+    ``kubectl exec app -- systemctl restart X``, ``incus exec 114 -- sh -c ...``
+    and similar wrappers are not enumerated; what follows their ``--`` is read
+    as a command line of its own (systemctl, service, sh -c, sudo, ...). Only
+    unit actions are kept: the words after ``--`` of an unknown program are
+    often file operands, not a script to run. Callers apply this only to
+    executed command text and never to echo/grep-like programs.
     """
-    if "--" not in arguments:
-        return set()
-    tail, _ = _unwrap(arguments[arguments.index("--") + 1:])
-    if tail and Path(tail[0]).name == "systemctl":
-        return _systemctl_units(tail[1:])
-    return set()
+    tail = arguments[arguments.index("--") + 1:]
+    for action in _command_actions(" ".join(map(shlex.quote, tail)), True, True, depth + 1):
+        if action[0] != SCRIPT_ACTION:
+            yield action
 
 
 def _prose_clauses(line):
-    """Yield ``(kind, clause)``; kind is sentence, reset, cont or fresh."""
+    """Yield ``(kind, clause, boundary)``.
+
+    ``kind`` is sentence, reset, cont, comma or fresh; ``boundary`` is the text
+    that separated the clause from the one before it.
+    """
     masked = INLINE_CODE.sub(lambda match: "\0" * len(match.group(0)), line)
-    start, kind = 0, "sentence"
+    start, kind, boundary = 0, "sentence", ""
     for match in CLAUSE_BOUNDARY.finditer(masked):
         if match.start() == match.end():
             continue
-        yield kind, line[start:match.start()]
-        start, kind = match.end(), match.lastgroup
-    yield kind, line[start:]
+        yield kind, line[start:match.start()], boundary
+        start, kind, boundary = match.end(), match.lastgroup, match.group(0)
+    yield kind, line[start:], boundary
+
+
+def _negated_series(clauses):
+    """Whether the clauses after a strict negation form a negated series.
+
+    The series runs over comma and continuation clauses through the first
+    "or" continuation, and every clause in it starts with an action verb:
+    "Do not edit any live file, run sync-context.sh, or start sessions".
+    "Do not edit the config, wait, or enable X" is not a series.
+    """
+    series = []
+    for kind, clause, boundary in clauses:
+        if kind not in ("comma", "cont"):
+            break
+        series.append(clause)
+        if kind == "cont" and OR_CONTINUATION.search(boundary):
+            return all(SERIES_VERB.match(_markdown_line(item.strip())) for item in series)
+    return False
 
 
 def _clause_actions(clause, kind, previous):
@@ -1016,10 +1053,13 @@ def _clause_actions(clause, kind, previous):
     if code := INLINE_CODE.match(text):
         if text[code.end():].strip(" .") or not (kind == "sentence" or previous in ("run", "apply")):
             return previous or "neutral", []
-        actions = _command_actions(code[2], True if previous in ("run", "apply") else "code")
+        actions = list(_command_actions(code[2], True if previous in ("run", "apply") else "code"))
         if previous == "apply":
             return previous, [action for action in actions if action[0] != SCRIPT_ACTION]
-        return previous or "run", list(actions)
+        if previous is None and not actions:
+            # A bare reference ("`archive/`, `publish/` ...") opens no run series.
+            return "neutral", []
+        return previous or "run", actions
     actions = list(_command_actions(text, False, shell_syntax=False))
     return ("descriptive" if DESCRIPTIVE.search(text) else "neutral"), actions
 
@@ -1030,20 +1070,24 @@ def _clause_states(line, lead=None):
     ``lead`` is the state of a colon lead-in that introduces this line as a
     list item ("Run these scripts in order:").
     """
-    previous, pending, negated_tail, negated_head = lead, None, "", ""
-    for index, (kind, clause) in enumerate(_prose_clauses(line)):
+    clauses = list(_prose_clauses(line))
+    previous, pending, negated_tail, negated_head, series = lead, None, "", "", False
+    for index, (kind, clause, _) in enumerate(clauses):
         plain = _markdown_line(INSTRUCTION_PREFIX.sub("", clause.strip(), count=1)).strip(" .")
         if index and kind in ("sentence", "reset"):
             previous = None
         elif kind == "cont" and previous in ("negated", "descriptive"):
             yield clause, previous, []
             continue
-        elif (kind == "fresh" and previous == "negated" and BARE_VERB.fullmatch(plain)
-              and (NEGATED_VERB_END.search(negated_tail)
-                   or (NEGATED_VERB_END.fullmatch(plain) and STRICT_NEGATION.match(negated_head)))):
-            # "Do not start, stop, enable or restart ...": the negation spans the verb list,
-            # and "Do not edit the config, restart, or enable any unit" lists verbs after
-            # a negated clause with an object.
+        elif (kind == "comma" and previous == "negated"
+              and (series or (BARE_VERB.fullmatch(plain)
+                              and (NEGATED_VERB_END.search(negated_tail)
+                                   or (NEGATED_VERB_END.fullmatch(plain)
+                                       and STRICT_NEGATION.match(negated_head)))))):
+            # Only a comma continues a negation. "Do not start, stop, enable or restart ...":
+            # the negation spans the verb list; "Do not edit the config, restart, or enable
+            # any unit" lists verbs after a negated clause with an object; and a series
+            # closed by "or" whose clauses all start with an action verb is negated whole.
             negated_tail = plain
             yield clause, previous, []
             continue
@@ -1051,8 +1095,10 @@ def _clause_states(line, lead=None):
             previous = "unit"
             yield clause, previous, [("systemd unit action", {Phrase(f"the {pending} and {plain}")})]
             continue
-        previous, actions = _clause_actions(clause, kind, previous)
+        previous, actions = _clause_actions(clause, "fresh" if kind == "comma" else kind, previous)
         negated_tail = negated_head = plain if previous == "negated" else ""
+        series = (previous == "negated" and bool(STRICT_NEGATION.match(plain))
+                  and _negated_series(clauses[index + 1:]))
         if previous == "neutral" and not actions and (match := UNIT_PENDING.match(plain)):
             previous, pending = "pending", match[1]
         yield clause, previous, actions

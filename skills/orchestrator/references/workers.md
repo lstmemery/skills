@@ -98,9 +98,10 @@ side is right.
   `nohup`, `flock`, `uv run`, `sh -c` and shell control words, so a wrapped
   command still needs its steps; `service NAME restart` counts as a systemctl
   action; so do `qm guest exec`, `docker`/`podman exec`, `docker compose
-  exec`, `machinectl shell`, `nsenter` and `chroot`, and a `systemctl`
-  command after a literal `--` of any other program (`kubectl exec app --`,
-  `incus exec 114 --`). Running a script with `--help` still runs it. A list after a
+  exec`, `machinectl shell`, `nsenter` and `chroot`, and a unit action
+  after a literal `--` of any other program that runs a command (`kubectl exec
+  app --`, `incus exec 114 -- sh -c ...`); `--` after `echo`, `printf`, `grep`,
+  `git` and similar programs only ends their options. Running a script with `--help` still runs it. A list after a
   lead-in such as "Run these scripts in order:" is read as commands, and so is
   any fence when the lead-in's last clause asks to run it ("Execute this on
   pve:"). Put commands shown only as examples in `text` fences with no
@@ -111,7 +112,11 @@ side is right.
   forget to run these:" are not prohibitions, and "Don't hesitate to" or "No
   need to wait" never negate the instruction after them. A negation covers a
   comma list of bare verbs ("Do not start, stop, enable or restart any
-  unit"; "Do not edit the config, restart, or enable any unit"). Read-only `systemctl`
+  unit"; "Do not edit the config, restart, or enable any unit"), and so does a
+  series closed by "or" whose clauses each start with an action verb ("Do not
+  edit any live file, run sync-context.sh, or start sessions"). Only a comma
+  continues a negation: in "Do not edit the config: restart X" the restart is
+  an instruction. Read-only `systemctl`
   commands, descriptive sentences ("systemd can restart the unit"), lone file
   paths in a list, and ordinary references to systemd do not require a
   listing. A refusal names every uncovered target. The check validates the

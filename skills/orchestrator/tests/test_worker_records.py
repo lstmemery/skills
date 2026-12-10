@@ -143,6 +143,19 @@ class WorkerRecordsTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertIn("BRIEF OK:", process.stdout)
 
+    def test_check_brief_admits_stop_rule_series_and_code_references(self):
+        # rv686 N3: real briefs (b1404s6, set543, b1405s1a, t1478) passed before P5 and still pass.
+        brief = self.root / "brief.md"
+        brief.write_text(
+            "# Task\n\n## Stop rules\n\n- Do not install, link, enable or start any systemd unit or timer.\n"
+            "- Do not edit any live file, run sync-context.sh, or start Claude/Codex sessions.\n"
+            "- `archive/`, `publish/`, receipts and approvals move to host-only locations.\n")
+
+        process = self.call("check-brief", brief)
+
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn("BRIEF OK:", process.stdout)
+
     def test_check_brief_reads_the_task_of_a_structured_brief(self):
         brief = self.root / "brief.md"
         brief.write_text("# Task\n\n```json worker-brief\n{}\n```\n\n## Task\n\n"

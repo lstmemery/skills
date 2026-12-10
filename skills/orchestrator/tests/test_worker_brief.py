@@ -1333,5 +1333,51 @@ class InspectedStepsFollowupTest(InspectedStepsAssertions, unittest.TestCase):
                 self.assert_refused(f"```sh\n{line}\n```\n", "backup.service")
 
 
+
+class InspectedStepsFollowupRound2Test(InspectedStepsAssertions, unittest.TestCase):
+    """Regression tests for rv686 review N1-N3 (probe names in comments)."""
+
+    # N1: the generic "--" rule reads executed command text only, never echo/grep-like programs.
+    def test_n1_echo_printf_and_inline_docs_of_double_dash_are_admitted(self):  # ua01, ua04
+        self.assert_admitted("```sh\necho -- systemctl restart backup.service\n"
+                             "printf '%s\\n' -- systemctl enable backup.timer\n```\n")
+        self.assert_admitted("The old step `kubectl exec app -- systemctl restart backup.service` is only an "
+                             "example of the `--` separator.\n")
+
+    def test_n1_double_dash_tail_is_parsed_as_a_command(self):  # ub01, ub02
+        for line, unit in (("kubectl exec app -- sh -c 'systemctl restart backup.service'", "backup.service"),
+                           ('incus exec 114 -- bash -lc "systemctl restart podly.service"', "podly.service"),
+                           ("kubectl exec app -- service backup restart", "backup.service")):
+            with self.subTest(line=line):
+                self.assert_refused(f"```sh\n{line}\n```\n", unit)
+
+    # N2: only a comma continues a negation; a colon or dash starts a new instruction.
+    def test_n2_negation_does_not_carry_across_a_colon_or_dash(self):  # uc01, uc02
+        for body in ("Do not edit the config: restart and enable backup.timer.\n",
+                     "Never touch the code -- restart and enable backup.timer.\n",
+                     "Do not stop: restart and enable backup.timer.\n"):
+            with self.subTest(body=body):
+                self.assert_refused(body, "backup.timer")
+
+    # N3a: a strict negation over a series closed by "or", each clause opening with an action verb.
+    def test_n3a_negated_stop_rule_series_are_admitted(self):  # ud01, ud02
+        for body in ("- Do not install, link, enable or start any systemd unit or timer.\n",
+                     "4. Do not edit any live file, run sync-context.sh, or start Claude/Codex sessions.\n"):
+            with self.subTest(body=body):
+                self.assert_admitted(body)
+
+    def test_n3a_series_that_hides_an_instruction_is_refused(self):  # rv686 sketch-extra s01, s02
+        self.assert_refused("Do not touch prod, restart staging.service or dev.service.\n",
+                            "staging.service", "dev.service")
+        self.assert_refused("Never edit the config, restart backup.service, or skip the tests.\n",
+                            "backup.service")
+
+    # N3b: a bare inline-code reference does not open a "run" series.
+    def test_n3b_code_reference_list_is_admitted(self):  # ud03, t1478 line 59
+        self.assert_admitted("- `archive/`, `publish/`, receipts and approvals move to host-only locations.\n")
+        self.assert_admitted("`/home/deadhand/agents/CLAUDE.md`, and `/home/deadhand/agents/memory/MEMORY.md`\n")
+        self.assert_refused("`./deploy.sh --apply`, then report.\n", "./deploy.sh")
+
+
 if __name__ == "__main__":
     unittest.main()
