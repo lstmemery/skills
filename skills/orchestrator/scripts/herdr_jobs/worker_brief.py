@@ -1021,9 +1021,10 @@ def _clause_actions(clause, kind, previous):
     """Return ``(state, actions)`` for one prose clause.
 
     ``state`` is run (an execution verb), apply (an imperative that applies a
-    command given in inline code), unit (a unit verb), negated, descriptive or
-    neutral; ``previous`` is the state of the clause before it in the same
-    sentence, or the state of the lead-in a list item belongs to.
+    command given in inline code), unit (a unit verb), reference (a bare
+    inline-code item that runs nothing), negated, descriptive or neutral;
+    ``previous`` is the state of the clause before it in the same sentence, or
+    the state of the lead-in a list item belongs to.
     """
     text = INSTRUCTION_PREFIX.sub("", clause.strip(), count=1).strip()
     if hesitation := HESITATION.match(text):
@@ -1051,14 +1052,19 @@ def _clause_actions(clause, kind, previous):
     if previous == "unit" and UNIT_OPERAND.fullmatch(plain):
         return "unit", [("systemd unit action", {plain.rstrip(".")})]
     if code := INLINE_CODE.match(text):
-        if text[code.end():].strip(" .") or not (kind == "sentence" or previous in ("run", "apply")):
+        if text[code.end():].strip(" .") or not (
+                kind == "sentence" or previous in ("run", "apply", "reference")):
             return previous or "neutral", []
         actions = list(_command_actions(code[2], True if previous in ("run", "apply") else "code"))
         if previous == "apply":
             return previous, [action for action in actions if action[0] != SCRIPT_ACTION]
-        if previous is None and not actions:
-            # A bare reference ("`archive/`, `publish/` ...") opens no run series.
-            return "neutral", []
+        if previous in (None, "reference") and not actions:
+            # A bare reference ("`archive/`, `publish/` ...") opens no run series, but
+            # the code items after it are still read as code: one with arguments
+            # ("`README.md`, `./deploy.sh --apply`") is a command.
+            return "reference", []
+        if previous == "reference":
+            return "run", actions
         return previous or "run", actions
     actions = list(_command_actions(text, False, shell_syntax=False))
     return ("descriptive" if DESCRIPTIVE.search(text) else "neutral"), actions
@@ -1072,11 +1078,15 @@ def _clause_states(line, lead=None):
     """
     clauses = list(_prose_clauses(line))
     previous, pending, negated_tail, negated_head, series = lead, None, "", "", False
-    for index, (kind, clause, _) in enumerate(clauses):
+    for index, (kind, clause, boundary) in enumerate(clauses):
         plain = _markdown_line(INSTRUCTION_PREFIX.sub("", clause.strip(), count=1)).strip(" .")
         if index and kind in ("sentence", "reset"):
             previous = None
         elif kind == "cont" and previous in ("negated", "descriptive"):
+            if OR_CONTINUATION.search(boundary):
+                # A negated series ends at its closing "or" clause ("Never push, merge,
+                # or deploy, restart X instead" still asks for the restart).
+                series = False
             yield clause, previous, []
             continue
         elif (kind == "comma" and previous == "negated"

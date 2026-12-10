@@ -1379,5 +1379,25 @@ class InspectedStepsFollowupRound2Test(InspectedStepsAssertions, unittest.TestCa
         self.assert_refused("`./deploy.sh --apply`, then report.\n", "./deploy.sh")
 
 
+
+class InspectedStepsFollowupRound3Test(InspectedStepsAssertions, unittest.TestCase):
+    """Regression tests for rv686 review-r2 V1 and V2 (probe names in comments)."""
+
+    # V1: a negated series ends at its closing "or" clause.
+    def test_v1_negated_series_ends_at_its_or_clause(self):  # va02
+        self.assert_refused("Never push, merge, or deploy, restart backup.service instead.\n", "backup.service")
+        for body in ("- Do not install, link, enable or start any systemd unit or timer.\n",  # ud01
+                     "Do not edit the config, restart backup.service, or delete the logs.\n",  # vl01
+                     "Never push, merge, or deploy; report the diff instead.\n"):
+            with self.subTest(body=body):
+                self.assert_admitted(body)
+
+    # V2: a code reference does not hide the code commands after it.
+    def test_v2_code_reference_then_commands_is_refused(self):  # vc01
+        self.assert_refused("`README.md`, `./deploy.sh --apply`, `systemctl --user restart backup.service`.\n",
+                            "./deploy.sh", "backup.service")
+        self.assert_admitted("`notes.md`, `report.md` and `findings/` are the outputs.\n")  # vl02
+
+
 if __name__ == "__main__":
     unittest.main()
