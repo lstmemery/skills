@@ -96,7 +96,10 @@ DESCRIPTIVE = re.compile(
     r"\b(?:can|could|will|would|may|might|shall|should|does|did|is|are|was|were|has|have|had|been|being)\b",
     re.IGNORECASE,
 )
-EXECUTION_PREFIX = re.compile(r"^(?:run|execute|invoke)[*_]*(?:\s+|:\s*)", re.IGNORECASE)
+EXECUTION_VERB = r"(?:re-?run|run|execute|invoke|launch|trigger)"
+EXECUTION_PREFIX = re.compile(r"^" + EXECUTION_VERB + r"[*_]*(?:\s+|:\s*)", re.IGNORECASE)
+# Imperatives that apply a command given in inline code ("Apply the change with `systemctl ...`").
+APPLY_PREFIX = re.compile(r"^(?:apply|use|issue|perform|do)\b", re.IGNORECASE)
 SCRIPT_INSTRUCTION = re.compile(r"^(?P<phrase>(?:the|a|this)\s+(?:[\w-]+\s+)*script)\b", re.IGNORECASE)
 SCRIPT_INTERPRETER = re.compile(r"(?:ba|da|z|fi|k)?sh|python(?:[23](?:\.\d+)?)?|perl|ruby|node|source|\.")
 SCRIPT_SUFFIXES = frozenset((".sh", ".bash", ".zsh", ".fish", ".py", ".pl", ".rb", ".js", ".mjs"))
@@ -140,6 +143,21 @@ COMMAND_WRAPPERS = {
                               "--timer-property", "--path-property", "--socket-property",
                               "--service-type")),
 }
+# Wrappers whose command follows a fixed operand: lock file (flock), container
+# (pct exec VMID, lxc-attach -n NAME) or a "run" subcommand (uv, poetry, pipenv).
+FLOCK_OPTIONS_WITH_VALUES = frozenset(("-w", "--timeout", "-E", "--conflict-exit-code"))
+LXC_ATTACH_OPTIONS_WITH_VALUES = frozenset(("-n", "--name", "-P", "--lxcpath", "-s", "--namespaces",
+                                            "-v", "--set-var", "-u", "--uid", "-g", "--gid", "-f",
+                                            "--rcfile", "-e", "--elevated-privileges"))
+RUN_SUBCOMMAND_OPTIONS_WITH_VALUES = frozenset((
+    "--with", "--with-requirements", "--python", "-p", "--project", "--directory", "--extra",
+    "--group", "--env-file", "--package", "--index", "--index-url", "-C",
+))
+# su and runuser take a shell command string with -c, like sh -c.
+SU_OPTIONS_WITH_VALUES = frozenset(("-u", "--user", "-g", "--group", "-G", "--supp-group", "-s",
+                                    "--shell", "-w", "--whitelist-environment"))
+# sysvinit-style "service NAME ACTION" runs systemctl ACTION NAME.service.
+SERVICE_ACTIONS = frozenset(("start", "restart", "reload", "force-reload", "try-restart", "condrestart"))
 SSH_OPTIONS_WITH_VALUES = frozenset(("-B", "-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L",
                                      "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"))
 SHELL_OPTIONS_WITH_VALUES = frozenset(("-o", "+o", "-O", "+O", "--rcfile", "--init-file"))
@@ -159,22 +177,28 @@ UNIT_SUFFIXES = frozenset((
 ))
 UNIT_SUFFIX_PATTERN = "|".join(sorted(UNIT_SUFFIXES))
 UNIT_VERBS = (r"(?:re-?start|start|re-?enable|enable|reload-or-restart|try-restart"
-              r"|try-reload-or-restart|force-reload)")
+              r"|try-reload-or-restart|force-reload|bounce|kick\s+off)")
+UNIT_DETERMINER = r"(?:the\s+|a\s+|both\s+|all\s+|each\s+of\s+)?"
 # Words that end a multiword unit phrase ("the nginx service") without being part of it.
 PHRASE_STOP = r"(?:of|on|in|for|with|about|from|to|by|after|before|when|if|that|which|and|or|then|but)"
 UNIT_INSTRUCTION = re.compile(
     r"^" + UNIT_VERBS + r"\s+(?:up\s+)?(?:"
-    r"(?:the\s+|a\s+)?(?:systemd\s+|user\s+)*(?P<unit>[\w.@:-]+\.(?:" + UNIT_SUFFIX_PATTERN
+    + UNIT_DETERMINER + r"(?:systemd\s+|user\s+)*(?P<unit>[\w.@:-]+\.(?:" + UNIT_SUFFIX_PATTERN
     + r"))(?=[\s.,;:!?)]|$)"
-    r"|(?P<phrase>(?:the\s+|a\s+)?(?:(?!" + PHRASE_STOP + r"\b)[\w@.-]+\s+){0,4}"
+    r"|(?P<phrase>" + UNIT_DETERMINER + r"(?:(?!" + PHRASE_STOP + r"\b)[\w@.-]+\s+){0,4}"
     r"(?:service|unit|timer|daemon)s?)\b"
     r"(?=\s*(?:[.,;:!?)]|$)|\s+(?:now|again|afterwards|after|once|when|if|on|in|with|for|to|then|so"
     r"|before|first|immediately|manually|via|using|and|or)\b))",
     re.IGNORECASE,
 )
 UNIT_OPERAND = re.compile(r"[\w.@:-]+\.(?:" + UNIT_SUFFIX_PATTERN + r")\.?", re.IGNORECASE)
-PHRASE_FILLER = frozenset(("the", "a", "an", "this", "systemd", "user", "service", "services", "unit",
-                           "units", "timer", "timers", "daemon", "daemons", "script"))
+PHRASE_FILLER = frozenset(("the", "a", "an", "this", "both", "all", "each", "of", "and", "or", "systemd",
+                           "user", "service", "services", "unit", "units", "timer", "timers", "daemon",
+                           "daemons", "script"))
+# "Restart the backup" + "and cleanup services": a unit verb whose object is
+# completed by a plural noun in the following "and" clause.
+UNIT_PENDING = re.compile(r"^" + UNIT_VERBS + r"\s+" + UNIT_DETERMINER + r"([\w@.-]+)\s*$", re.IGNORECASE)
+PHRASE_TAIL = re.compile(r"^(?:the\s+)?(?:[\w@.-]+\s+){0,3}(?:service|unit|timer|daemon)s\b", re.IGNORECASE)
 UNIT_STEPS_MARKER = "unit-steps output v1"
 UNIT_STEPS_HEADER = re.compile(r"Unit steps: (\S+)")
 EXEC_STEP = re.compile(r"Exec(?:Condition|Start(?:Pre|Post)?|Reload|Stop(?:Post)?)\s*=\s*\S")
@@ -190,13 +214,23 @@ PLACEHOLDER_STEPS = frozenset((
     "done", "ok", "okay", "checked", "inspected", "verified", "not applicable", "not inspected",
     "see above", "see below", "same as above", "x", "-", "...",
 ))
-# A lead-in line that introduces a list or fence of commands the worker must not run.
-PROHIBITION_LEAD = re.compile(
-    r"\b(?:(?:never|do not|don'?t|must not|mustn'?t|should not|shouldn'?t|may not|cannot|can'?t)"
-    r"\s+(?:[\w-]+\s+){0,2}?(?:run|execute|invoke|start|restart|enable|use|call|type)"
-    r"|forbidden|prohibited|disallowed|banned|off-limits|not (?:allowed|permitted|authorized))\b",
+# A body whose first word is one of these is a placeholder ("none for deploy.sh yet").
+PLACEHOLDER_FIRST_WORDS = frozenset(("none", "n/a", "na", "tbd", "todo", "pending", "nothing", "skip",
+                                     "skipped", "later", "unknown"))
+# The last clause of a colon lead-in that forbids running what follows: a negation
+# directly governing an execution verb, or a "forbidden ..." label.
+PROHIBITION_CLAUSE = re.compile(
+    r"^(?:(?:never|do not|don'?t|must not|mustn'?t|should not|shouldn'?t|may not|cannot|can'?t)\s+(?:ever\s+)?"
+    r"(?:" + EXECUTION_VERB + r"|start|restart|enable|use|call|type)"
+    r"|(?:forbidden|prohibited|disallowed|banned|off-limits))\b",
     re.IGNORECASE,
 )
+# Phrases that negate hesitation, not the action ("Do not forget to run these:").
+NOT_A_PROHIBITION = re.compile(r"\b(?:forget|hesitate|fail|neglect|skip|wait)\s+to\b", re.IGNORECASE)
+# A clause that is a single bare verb, as in the list "do not start, stop, enable or restart X".
+BARE_VERB = re.compile(r"[A-Za-z][\w-]*")
+# The last clause of a colon lead-in that asks the worker to run what follows.
+EXECUTION_LEAD = re.compile(r"^(?:" + EXECUTION_VERB + r"|" + UNIT_VERBS + r")\b", re.IGNORECASE)
 SCRIPT_ACTION = "script execution"
 
 
@@ -578,14 +612,20 @@ def _listings(lines):
 def _inspected_sections(lines):
     """Return ``(bodies, placeholders)`` for 'steps inspected' sections.
 
-    A heading section runs to the next heading of the same or a higher level.
-    A label line ('Steps inspected: ...') covers its own text and the lines that
-    continue it, or, when the label stands alone, the list or fence that follows
-    it. A body that names nothing ('none', 'TBD', an empty label) is reported by
-    line number in ``placeholders`` and covers no target.
+    A heading section runs to the next heading of any level. A label line
+    ('Steps inspected: ...') covers its own text and the lines that continue
+    it, or, when the label stands alone, the list or fence that follows it.
+    Instruction lines never belong to a section, so an instruction cannot name
+    its own targets as inspected. A body that names nothing ('none', 'TBD', an
+    empty label, 'none for deploy.sh yet') is reported by line number in
+    ``placeholders`` and covers no target.
     """
     numbered = sorted(lines.prose + lines.other_fenced)
     fenced = {number for number, _ in lines.other_fenced}
+
+    def instruction(number, step):
+        return number not in fenced and any(True for _ in _line_actions(step))
+
     bodies, placeholders = [], []
     for index, (number, raw) in enumerate(numbered):
         if number in fenced:
@@ -599,16 +639,16 @@ def _inspected_sections(lines):
         body = [match[1]]
         following = numbered[index + 1:]
         if heading:
-            level = len(heading[1])
-            for _, step in following:
-                nested = HEADING.match(_markdown_line(step).strip())
-                if nested and len(nested[1]) <= level:
+            for next_number, step in following:
+                if next_number not in fenced and HEADING.match(_markdown_line(step).strip()):
                     break
-                body.append(step)
+                if not instruction(next_number, step):
+                    body.append(step)
         elif match[1].strip():
             previous = number
             for next_number, step in following:
-                if next_number != previous + 1 or not step.strip() or HEADING.match(step.strip()):
+                if (next_number != previous + 1 or not step.strip() or HEADING.match(step.strip())
+                        or instruction(next_number, step)):
                     break
                 body.append(step)
                 previous = next_number
@@ -621,50 +661,19 @@ def _inspected_sections(lines):
                     continue
                 listed = LIST_ITEM.match(step) or step[:1].isspace() or next_number in fenced
                 continues = next_number == previous + 1
-                if HEADING.match(step.strip()) or not (listed or continues):
+                if (HEADING.match(step.strip()) or not (listed or continues)
+                        or instruction(next_number, step)):
                     break
                 body.append(step)
                 previous = next_number
         joined = "\n".join(body)
         words = re.findall(r"[\w./~@-]+", _markdown_line(joined).lower())
-        if len(words) < 2 or " ".join(words).strip(" .") in PLACEHOLDER_STEPS:
+        if (len(words) < 2 or " ".join(words).strip(" .") in PLACEHOLDER_STEPS
+                or words[0].strip(".,;:") in PLACEHOLDER_FIRST_WORDS):
             placeholders.append(number)
         else:
             bodies.append(joined)
     return bodies, placeholders
-
-
-def _prohibited_lines(lines):
-    """Line numbers of a list or fence introduced as commands not to run.
-
-    The lead-in must end with a colon and say what is forbidden, for example
-    'Do not run any of these:' or 'Forbidden commands (never run):'.
-    """
-    source = lines.source.splitlines()
-    prohibited = set()
-    for number, raw in lines.prose:
-        text = _markdown_line(raw).strip().rstrip("*_ ")
-        if not text.endswith(":") or HEADING.match(text) or not PROHIBITION_LEAD.search(text):
-            continue
-        following = number + 1
-        while following <= len(source) and not source[following - 1].strip():
-            following += 1
-        if following in lines.fence_bodies:
-            prohibited.update(lines.fence_bodies[following])
-            continue
-        in_list = False
-        while following <= len(source):
-            line = source[following - 1]
-            if not line.strip():
-                following += 1
-                continue
-            if LIST_ITEM.match(line) or (in_list and line[:1].isspace()):
-                prohibited.add(following)
-                in_list = True
-                following += 1
-                continue
-            break
-    return prohibited
 
 
 def _systemctl_units(arguments):
@@ -734,8 +743,11 @@ def _skip_options(words, with_values):
 def _unwrap(words):
     """Return ``(command, payload)`` after shell keywords, assignments and wrappers.
 
-    ``payload`` is a nested command string (an ssh remote command or
-    ``env -S``) that is checked as a command line of its own.
+    ``payload`` is a nested command string (an ssh remote command, the
+    ``-c`` string of su, runuser or flock, or ``env -S``) that is checked as a
+    command line of its own. ``pct exec VMID``, ``lxc-attach -n NAME``,
+    ``runuser -u USER``, ``flock FILE`` and ``uv``/``poetry``/``pipenv run`` are
+    stripped like the option-only wrappers.
     """
     while words:
         first = words[0]
@@ -745,8 +757,32 @@ def _unwrap(words):
         if first in SHELL_KEYWORDS or ASSIGNMENT.fullmatch(first):
             words = words[1:]
         elif name == "ssh":
-            rest = _skip_options(words[1:], SSH_OPTIONS_WITH_VALUES)
-            return [], " ".join(rest[1:]) or None
+            remote = _skip_options(words[1:], SSH_OPTIONS_WITH_VALUES)[1:]
+            if remote[:1] == ["--"]:
+                remote = remote[1:]
+            return [], " ".join(remote) or None
+        elif name in ("su", "runuser") and (command := _command_option(words[1:])) is not None:
+            return [], command
+        elif name == "su":
+            return [], None
+        elif name == "runuser":
+            words = _skip_options(words[1:], SU_OPTIONS_WITH_VALUES)
+        elif name == "pct":
+            if words[1:2] != ["exec"]:
+                return [], None
+            words = words[3:]
+            if words[:1] == ["--"]:
+                words = words[1:]
+        elif name == "lxc-attach":
+            words = _skip_options(words[1:], LXC_ATTACH_OPTIONS_WITH_VALUES)
+        elif name == "flock":
+            if (command := _command_option(words[1:])) is not None:
+                return [], command
+            words = _skip_options(words[1:], FLOCK_OPTIONS_WITH_VALUES)[1:]
+        elif name in ("uv", "poetry", "pipenv"):
+            if words[1:2] != ["run"]:
+                return [], None
+            words = _skip_options(words[2:], RUN_SUBCOMMAND_OPTIONS_WITH_VALUES)
         elif name == "env" and any(word in ("-S", "--split-string") or word.startswith("--split-string=")
                                    for word in words[1:]):
             for index, word in enumerate(words[1:], 1):
@@ -763,6 +799,18 @@ def _unwrap(words):
         else:
             break
     return words, None
+
+
+def _command_option(arguments):
+    """The STRING of ``-c STRING``/``--command=STRING`` (su, runuser, flock), else None."""
+    for index, word in enumerate(arguments):
+        if word == "--":
+            return None
+        if word in ("-c", "--command"):
+            return arguments[index + 1] if index + 1 < len(arguments) else None
+        if word.startswith("--command="):
+            return word.partition("=")[2]
+    return None
 
 
 def _shell_payload(arguments):
@@ -807,10 +855,14 @@ def _command_actions(text, explicit, shell_syntax=True, depth=0):
         if name == "systemctl":
             if units := _systemctl_units(arguments):
                 yield "systemctl action", units
+        elif name == "service" and len(arguments) >= 2 and arguments[1] in SERVICE_ACTIONS:
+            yield "systemctl action", {_unit_name(arguments[0])}
         elif name in SHELL_NAMES and (nested := _shell_payload(arguments)) is not None:
             yield from _command_actions(nested, True, True, depth + 1)
-        elif script := _script_path(program, arguments,
-                                    bool(arguments) if explicit == "code" else explicit):
+        elif explicit == "code" and not arguments:
+            # A lone path in inline code ("- `./deploy.sh`") is a file reference.
+            continue
+        elif script := _script_path(program, arguments, True if explicit == "code" else explicit):
             yield SCRIPT_ACTION, {script}
 
 
@@ -829,9 +881,10 @@ def _prose_clauses(line):
 def _clause_actions(clause, kind, previous):
     """Return ``(state, actions)`` for one prose clause.
 
-    ``state`` is run (an execution verb), unit (a unit verb), negated,
-    descriptive or neutral; ``previous`` is the state of the clause before it
-    in the same sentence.
+    ``state`` is run (an execution verb), apply (an imperative that applies a
+    command given in inline code), unit (a unit verb), negated, descriptive or
+    neutral; ``previous`` is the state of the clause before it in the same
+    sentence, or the state of the lead-in a list item belongs to.
     """
     text = INSTRUCTION_PREFIX.sub("", clause.strip(), count=1).strip()
     if NEGATION.match(text):
@@ -843,34 +896,124 @@ def _clause_actions(clause, kind, previous):
         if code := INLINE_CODE.match(rest):
             return "run", list(_command_actions(code[2], True))
         return "run", list(_command_actions(rest, True, shell_syntax=False))
-    if unit := UNIT_INSTRUCTION.match(_markdown_line(text)):
-        target = unit["unit"] or Phrase(" ".join(unit["phrase"].split()))
-        return "unit", [("systemd unit action", {target})]
-    if code := INLINE_CODE.match(text):
-        if text[code.end():].strip(" .") or not (kind == "sentence" or previous == "run"):
-            return previous or "neutral", []
-        return previous or "run", list(_command_actions(code[2], True if previous == "run" else "code"))
+    if APPLY_PREFIX.match(text):
+        return "apply", [action for span in INLINE_CODE.finditer(text)
+                         for action in _command_actions(span[2], True) if action[0] != SCRIPT_ACTION]
     plain = _markdown_line(text).strip(" .")
+    if unit := UNIT_INSTRUCTION.match(_markdown_line(text)):
+        phrase = unit["phrase"]
+        # "Start a timer for 10 minutes" names no unit; "start the timer" may.
+        if unit["unit"] or not (re.match(r"a\s", phrase, re.IGNORECASE) and not Phrase(phrase).words()):
+            return "unit", [("systemd unit action", {unit["unit"] or Phrase(" ".join(phrase.split()))})]
     if previous == "unit" and UNIT_OPERAND.fullmatch(plain):
         return "unit", [("systemd unit action", {plain.rstrip(".")})]
+    if code := INLINE_CODE.match(text):
+        if text[code.end():].strip(" .") or not (kind == "sentence" or previous in ("run", "apply")):
+            return previous or "neutral", []
+        actions = _command_actions(code[2], True if previous in ("run", "apply") else "code")
+        if previous == "apply":
+            return previous, [action for action in actions if action[0] != SCRIPT_ACTION]
+        return previous or "run", list(actions)
     actions = list(_command_actions(text, False, shell_syntax=False))
     return ("descriptive" if DESCRIPTIVE.search(text) else "neutral"), actions
 
 
+def _clause_states(line, lead=None):
+    """Yield ``(clause, state, actions)`` for each clause of a prose line.
+
+    ``lead`` is the state of a colon lead-in that introduces this line as a
+    list item ("Run these scripts in order:").
+    """
+    previous, pending = lead, None
+    for index, (kind, clause) in enumerate(_prose_clauses(line)):
+        plain = _markdown_line(INSTRUCTION_PREFIX.sub("", clause.strip(), count=1)).strip(" .")
+        if index and kind in ("sentence", "reset"):
+            previous = None
+        elif kind == "cont" and previous in ("negated", "descriptive"):
+            yield clause, previous, []
+            continue
+        elif kind == "fresh" and previous == "negated" and BARE_VERB.fullmatch(plain):
+            # "Do not start, stop, enable or restart ...": the negation spans the verb list.
+            yield clause, previous, []
+            continue
+        elif kind == "cont" and previous == "pending" and PHRASE_TAIL.match(plain):
+            previous = "unit"
+            yield clause, previous, [("systemd unit action", {Phrase(f"the {pending} and {plain}")})]
+            continue
+        previous, actions = _clause_actions(clause, kind, previous)
+        if previous == "neutral" and not actions and (match := UNIT_PENDING.match(plain)):
+            previous, pending = "pending", match[1]
+        yield clause, previous, actions
+
+
 def _line_actions(line, *, shell=False):
-    if shell:
+    """Yield ``(action, targets)`` for one instruction line.
+
+    ``shell`` is True for a shell-fence line, or the state ("run", "unit") of
+    the colon lead-in whose list this prose line belongs to.
+    """
+    if shell is True:
         yield from _command_actions(line.strip().removeprefix("$ "), True)
         return
     if line.lstrip().startswith((">", "#")):
         return
-    previous = None
-    for kind, clause in _prose_clauses(_markdown_line(line, inline=False).strip()):
-        if kind in ("sentence", "reset"):
-            previous = None
-        elif kind == "cont" and previous in ("negated", "descriptive"):
-            continue
-        previous, actions = _clause_actions(clause, kind, previous)
+    lead = shell or None
+    for _, _, actions in _clause_states(_markdown_line(line, inline=False).strip(), lead):
         yield from actions
+
+
+def _lead_in(raw):
+    """Classify a colon lead-in line: "prohibited", "run", "unit", or None.
+
+    A lead-in is prohibitive only when no clause authorizes anything and its
+    last clause is a negation directly governing an execution verb ("Do not run
+    any of these:") or a "forbidden ..." label. "Do not forget to run these:"
+    and "Run the following; never use sudo:" are not prohibitions.
+    """
+    text = _markdown_line(raw).strip().rstrip("*_ ")
+    if not text.endswith(":") or HEADING.match(text) or raw.lstrip().startswith(">"):
+        return None
+    states = list(_clause_states(text[:-1].strip()))
+    if not states:
+        return None
+    last = INSTRUCTION_PREFIX.sub("", states[-1][0].strip(), count=1).strip()
+    authorizing = [state for _, state, actions in states if state in ("run", "apply", "unit") or actions]
+    if EXECUTION_LEAD.match(last):
+        return "unit" if re.match(UNIT_VERBS, last, re.IGNORECASE) else "run"
+    if authorizing:
+        return "unit" if authorizing[-1] == "unit" else "run"
+    if PROHIBITION_CLAUSE.match(last) and not NOT_A_PROHIBITION.search(text):
+        return "prohibited"
+    return None
+
+
+def _lead_regions(lines):
+    """Map each line of a list or fence introduced by a colon lead-in to the lead-in's kind."""
+    source = lines.source.splitlines()
+    regions = {}
+    for number, raw in lines.prose:
+        kind = _lead_in(raw)
+        if kind is None:
+            continue
+        following = number + 1
+        while following <= len(source) and not source[following - 1].strip():
+            following += 1
+        if following in lines.fence_bodies:
+            regions.update(dict.fromkeys(lines.fence_bodies[following], kind))
+            continue
+        in_list = False
+        while following <= len(source):
+            line = source[following - 1]
+            if not line.strip():
+                following += 1
+                continue
+            if LIST_ITEM.match(line) or (in_list and line[:1].isspace()):
+                regions[following] = kind
+                in_list = True
+                following += 1
+                continue
+            break
+    return regions
 
 
 def _logical_lines(block):
@@ -903,14 +1046,24 @@ def _generated_result_contract(lines):
 
 
 def _instruction_lines(lines, declaration):
-    skipped = set(_generated_result_contract(lines)) | _listings(lines)[2] | _prohibited_lines(lines)
+    """Yield ``(location, line, shell)``; see ``_line_actions`` for ``shell``.
+
+    Generated result contracts, pasted unit-steps listings and lists or fences
+    after a prohibitive lead-in are skipped. A list after an execution lead-in
+    is read in that lead-in's state, and any fence after it as shell commands.
+    """
+    regions = _lead_regions(lines)
+    skipped = (set(_generated_result_contract(lines)) | _listings(lines)[2]
+               | {number for number, kind in regions.items() if kind == "prohibited"})
     for number, line in _logical_lines(lines.prose):
         if number not in skipped:
-            yield f"line {number}", line, False
-    for body in lines.shell_fences:
-        for number, line in _logical_lines(body):
-            if number not in skipped:
-                yield f"line {number}", line, True
+            yield f"line {number}", line, regions.get(number, False)
+    shell_lines = {number for body in lines.shell_fences for number, _ in body}
+    fenced = [(number, line) for number, line in lines.other_fenced
+              if number in shell_lines or number in regions]
+    for number, line in _logical_lines(fenced):
+        if number not in skipped:
+            yield f"line {number}", line, True
     if declaration is not None:
         for field in ("objective", "authority", "recovery", "stop_rules"):
             for _, line in _logical_lines(enumerate(declaration[field].splitlines(), 1)):
@@ -941,10 +1094,9 @@ def _covered(action, target, units, scripts, sections):
                 or any(_names(section, word) for word in words for section in sections))
     if target in listed:
         return True
+    # A unit is named by its full name; a stem ("backup") also matches unrelated prose.
     tokens = {target}
-    if action != SCRIPT_ACTION:
-        tokens.add(_stem(target))
-    elif Path(target).suffix:
+    if action == SCRIPT_ACTION and Path(target).suffix:
         tokens.add(Path(target).name)
     return any(_names(section, token) for token in tokens for section in sections)
 

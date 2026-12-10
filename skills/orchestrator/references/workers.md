@@ -84,21 +84,29 @@ side is right.
   `steps inspected:` section. Use that section for any other target the helper
   output does not cover, including a standalone script. Include the actual
   steps in the section and name each target it covers (`deploy.sh`,
-  `backup.service`, or the unit's base name); a section covers only the targets
-  it names, and `none`, `TBD`, or an empty label covers nothing. A pasted
-  listing may sit in any fence or in prose; it is read as evidence, never as
-  commands. The check reads each sentence and clause of prose ("If the tests
-  pass, run ...", "Restart the nginx service and ...") and unwraps `ssh`,
-  `sudo`, `env`, `VAR=value`, `timeout`, `nohup`, `sh -c` and shell control
-  words, so a wrapped command still needs its steps. Running a script with
-  `--help` still runs it. Put commands shown only as examples in `text` fences,
-  or introduce a list or fence of forbidden commands with a lead-in that ends
-  in a colon, such as "Do not run any of these:". Read-only `systemctl`
-  commands, descriptive sentences ("systemd can restart the unit") and ordinary
-  references to systemd do not require a listing. A refusal names every
-  uncovered target. The check validates the listing's shape and matching
-  targets. The coordinator verifies the substance of the listed steps before
-  launch.
+  `backup.service` by its full unit name); a section covers only the targets
+  it names, ends at the next heading, and never includes an instruction line.
+  `none`, `TBD`, an empty label, or text that starts with such a word covers
+  nothing. A pasted listing may sit in any fence or in prose; it is read as
+  evidence, never as commands. The check reads each sentence and clause of
+  prose ("If the tests pass, run ...", "Restart the nginx service and ...",
+  "Apply the change with `systemctl ...`") and unwraps `ssh`, `pct exec`,
+  `lxc-attach`, `sudo`, `su -c`, `runuser`, `env`, `VAR=value`, `timeout`,
+  `nohup`, `flock`, `uv run`, `sh -c` and shell control words, so a wrapped
+  command still needs its steps; `service NAME restart` counts as a systemctl
+  action. Running a script with `--help` still runs it. A list or any fence
+  after a lead-in such as "Run these scripts in order:" is read as commands.
+  Put commands shown only as examples in `text` fences with no "Run ...:"
+  lead-in, or introduce a list or fence of forbidden commands with a lead-in
+  that ends in a colon and whose last clause negates running, such as "Do not
+  run any of these:" or "Forbidden commands (never run):"; "Do not forget to
+  run these:" is not a prohibition. A negation covers a comma list of verbs
+  ("Do not start, stop, enable or restart any unit"). Read-only `systemctl`
+  commands, descriptive sentences ("systemd can restart the unit"), lone file
+  paths in a list, and ordinary references to systemd do not require a
+  listing. A refusal names every uncovered target. The check validates the
+  listing's shape and matching targets. The coordinator verifies the
+  substance of the listed steps before launch.
 - **Direct launches.** Run
   `python3 scripts/worker-records.py check-brief --worker-brief --run-dir "$RUN_DIR" [--manifest MANIFEST.json --job-id JOB_ID] BRIEF.md`.
   `--worker-brief` needs an assignment authority: `--run-dir`, or

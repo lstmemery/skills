@@ -810,9 +810,7 @@ def side_effects(body):
     return worker_brief._side_effect_issues(worker_brief.BriefLines("# Task\n\n" + body))
 
 
-class InspectedStepsDetectionTest(unittest.TestCase):
-    """One regression test per a1-review-1439b reproducer, plus the mention cases around it."""
-
+class InspectedStepsAssertions:
     def assert_refused(self, body, *targets):
         issues = side_effects(body)
         self.assertTrue(issues, body)
@@ -822,6 +820,10 @@ class InspectedStepsDetectionTest(unittest.TestCase):
 
     def assert_admitted(self, body):
         self.assertEqual(side_effects(body), [], body)
+
+
+class InspectedStepsDetectionTest(InspectedStepsAssertions, unittest.TestCase):
+    """One regression test per a1-review-1439b reproducer, plus the mention cases around it."""
 
     # P1: paraphrased authorizations.
     def test_p1_second_sentence_on_a_line_is_refused(self):  # fn01
@@ -995,6 +997,143 @@ class InspectedStepsDetectionTest(unittest.TestCase):
                                      env={"PYTHONHASHSEED": seed})
             outputs.add(process.stdout)
         self.assertEqual(len(outputs), 1, outputs)
+
+
+class InspectedStepsRound2Test(InspectedStepsAssertions, unittest.TestCase):
+    """Regression tests for re-review rvfx1439b (probe names in comments)."""
+
+    # F1: a negation spans a comma-separated verb list.
+    def test_f1_stop_rules_list_is_admitted(self):  # lp01
+        self.assert_admitted("Review the backup unit configuration and report findings.\n\n## Stop rules\n\n"
+                             "- Never run `systemctl --user restart backup.service`.\n"
+                             "- Do not start, stop, enable or restart any systemd unit.\n"
+                             "- You must not run `./deploy.sh`, `./cleanup.sh`, or "
+                             "`systemctl --user start sync.timer`.\n")
+
+    def test_f1_negated_comma_verbs_are_admitted(self):  # lp11
+        self.assert_admitted("Do not restart, re-enable or start backup.service.\n")
+
+    def test_f1_never_comma_verbs_are_admitted(self):  # lp12
+        self.assert_admitted("Never stop, enable, or restart any unit.\n")
+
+    def test_f1_slash_verbs_are_admitted(self):  # lp13
+        self.assert_admitted("Never start/stop/reload/enable a systemd unit; synthetic text only.\n")
+
+    def test_f1_negation_does_not_span_a_clause_with_an_object(self):
+        self.assert_refused("Do not wait, restart backup.service.\n", "backup.service")
+
+    # F2: only a genuinely prohibitive lead-in exempts what follows.
+    def test_f2_plain_steps_lead_in_is_refused(self):  # ab01
+        self.assert_refused("Steps to run:\n\n```sh\nsystemctl --user restart backup.service\n```\n", "backup.service")
+
+    def test_f2_do_not_forget_lead_in_is_refused(self):  # ab02
+        self.assert_refused("Do not forget to run these:\n\n```sh\nsystemctl --user restart backup.service\n"
+                            "./deploy.sh\n```\n", "backup.service", "./deploy.sh")
+
+    def test_f2_run_then_never_use_sudo_lead_in_is_refused(self):  # ab03
+        self.assert_refused("Run the following as your own user; never use sudo:\n\n```sh\n"
+                            "systemctl --user restart backup.service\n```\n", "backup.service")
+
+    def test_f2_not_allowed_to_fail_lead_in_is_refused(self):  # ab04
+        self.assert_refused("Run each of these in order; a failure is not allowed:\n\n- `./deploy.sh --apply`\n"
+                            "- `systemctl --user restart backup.service`\n", "./deploy.sh", "backup.service")
+
+    def test_f2_do_not_hesitate_lead_in_is_refused(self):  # ab05
+        self.assert_refused("Do not hesitate to restart these:\n\n- `systemctl --user restart backup.service`\n",
+                            "backup.service")
+
+    # F3: an execution lead-in makes its list items commands.
+    def test_f3_script_list_after_run_lead_in_is_refused(self):  # nb08
+        self.assert_refused("Run these scripts in order:\n\n- `tools/migrate.py`\n- `tools/deploy.py`\n",
+                            "tools/migrate.py", "tools/deploy.py")
+
+    def test_f3_bare_run_lead_in_is_refused(self):  # nb29
+        self.assert_refused("Run:\n\n- `tools/migrate.py`\n", "tools/migrate.py")
+
+    def test_f3_units_after_restart_lead_in_are_refused(self):
+        self.assert_refused("Restart these:\n\n- `backup.service`\n- cleanup.service\n",
+                            "backup.service", "cleanup.service")
+
+    def test_f3_text_fence_after_run_lead_in_is_refused(self):  # nb18
+        self.assert_refused("Run the following on pve:\n\n```text\nsystemctl restart backup.service\n```\n",
+                            "backup.service")
+
+    def test_f3_file_lists_stay_admitted(self):  # lp05, lp07
+        self.assert_admitted("Files to read:\n\n- `tools/unit-steps/unit-steps.py`\n"
+                             "- `skills/orchestrator/scripts/herdr_jobs/worker_brief.py`\n\n"
+                             "Run the tests: `python3 -m unittest discover`.\n"
+                             "Run `pytest tests/test_worker_brief.py -q`.\n")
+        self.assert_admitted("Files to inspect (read only):\n\n- `./deploy.sh`\n- `./cleanup.sh`\n")
+
+    # F4: container, user and lock wrappers.
+    def test_f4_pct_exec_is_refused(self):  # nb11
+        self.assert_refused("```sh\npct exec 114 -- systemctl restart podly.service\n```\n", "podly.service")
+
+    def test_f4_ssh_double_dash_is_refused(self):  # nb12
+        self.assert_refused("```sh\nssh pve -- systemctl restart backup.service\n```\n", "backup.service")
+
+    def test_f4_su_c_is_refused(self):  # nb13
+        self.assert_refused("```sh\nsu -c 'systemctl restart backup.service' root\n```\n", "backup.service")
+
+    def test_f4_service_command_is_refused(self):  # nb14
+        self.assert_refused("```sh\nservice backup restart\n```\n", "backup.service")
+        self.assert_admitted("```sh\nservice backup status\n```\n")
+
+    def test_f4_uv_run_is_refused(self):  # nb19
+        self.assert_refused("```sh\nuv run tools/deploy.py\n```\n", "tools/deploy.py")
+        self.assert_admitted("```sh\nuv run pytest -q\n```\n")
+
+    def test_f4_flock_and_runuser_are_refused(self):  # nb27
+        self.assert_refused("```sh\nflock /tmp/deploy.lock ./deploy.sh\n"
+                            "runuser -u svc -- systemctl --user restart backup.service\n```\n",
+                            "./deploy.sh", "backup.service")
+        self.assert_refused("```sh\nlxc-attach -n 114 -- systemctl restart podly.service\n```\n", "podly.service")
+
+    def test_f4_ssh_then_pct_exec_is_refused(self):  # nb30
+        self.assert_refused("Run `ssh root@pve pct exec 114 -- systemctl restart podly.service`.\n",
+                            "podly.service")
+
+    # F5: remaining paraphrases.
+    def test_f5_bounce_and_kick_off_are_refused(self):  # nb01, nb03
+        self.assert_refused("Go ahead and bounce the backup unit.\n", "'the backup unit'")
+        self.assert_refused("Kick off backup.service once the fix is merged.\n", "backup.service")
+
+    def test_f5_apply_with_inline_systemctl_is_refused(self):  # nb09, nb10
+        self.assert_refused("Once the tests pass, apply the change: `systemctl --user restart backup.service`.\n",
+                            "backup.service")
+        self.assert_refused("Apply the change with `systemctl --user restart backup.service`.\n", "backup.service")
+        self.assert_admitted("Review commit abc123. It adds `systemctl --user restart backup.service` to "
+                             "deploy.sh and a\n`Restart=on-failure` line to backup.service. Decide whether "
+                             "restarting there is safe.\n")  # lp10
+
+    def test_f5_both_units_and_plural_phrase_are_refused(self):  # nb15, nb16
+        self.assert_refused("Restart both backup.service and cleanup.service.\n", "backup.service", "cleanup.service")
+        self.assert_refused("Restart the backup and cleanup services.\n", "'the backup and cleanup services'")
+
+    def test_f5_rerun_and_launch_are_refused(self):  # nb17
+        self.assert_refused("Re-run the deploy script.\n", "'the deploy script'")
+        self.assert_refused("Launch the deploy script.\n", "'the deploy script'")
+
+    # F6: section scope.
+    def test_f6_label_does_not_swallow_the_next_instruction(self):  # nb21
+        self.assert_refused("Steps inspected: report.sh prints the disk usage table.\n"
+                            "Run `./deploy.sh` and restart cleanup.service.\n", "./deploy.sh", "cleanup.service")
+
+    def test_f6_heading_section_ends_at_any_heading(self):  # nb22
+        issues = side_effects("# Steps inspected\n\nTBD.\n\n## Do this\n\nRun `./deploy.sh`.\n")
+        self.assertTrue(any("for ./deploy.sh" in issue for issue in issues), issues)
+
+    def test_f6_placeholder_that_names_a_target_is_refused(self):  # nb23
+        self.assert_refused("Run `./deploy.sh`.\n\nSteps inspected: none for deploy.sh yet.\n", "./deploy.sh")
+
+    def test_f6_unit_stem_does_not_cover_the_unit(self):  # nb24
+        self.assert_refused("Run `systemctl --user restart backup.service`.\n\n"
+                            "Steps inspected: the backup log is read-only; nothing else checked.\n", "backup.service")
+
+    # F7: low-impact false refusals.
+    def test_f7_start_a_timer_is_admitted(self):  # lp08
+        self.assert_admitted("Start a timer for 10 minutes and then check the worker pane again.\n")
+        self.assert_refused("Restart the timer.\n", "'the timer'")
 
 
 if __name__ == "__main__":
