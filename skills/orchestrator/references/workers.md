@@ -77,7 +77,7 @@ side is right.
 - **Inspected steps.** Structured direct briefs and managed or native task
   files must include inspected steps when they authorize starting, restarting,
   or enabling a systemd unit or timer or running a script. Paste the output
-  from `python3 /home/deadhand/agents/tools/unit-steps/unit-steps.py [--user] UNIT`
+  from the workspace root's `python3 tools/unit-steps/unit-steps.py [--user] UNIT`
   with its `unit-steps output v1` marker, matching `Unit steps:` header, and
   the listed steps for each target. Review the output before sharing it. For
   a timer, list what it schedules and what the triggered service runs in a

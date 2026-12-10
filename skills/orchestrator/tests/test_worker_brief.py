@@ -141,7 +141,7 @@ class WorkerBriefCommandTest(unittest.TestCase):
     def test_script_execution_requires_its_own_inspected_steps(self):
         listing = "\nunit-steps output v1\nUnit steps: backup.service\nExecStart=/usr/bin/backup\n"
         for task in ("Run `./backup.sh`.", "Execute `python3 -B tools/digest.py --dry-run`.",
-                     "```bash\nbash /tmp/backup.sh\n```", "Run the backup script."):
+                     "```bash\nbash /srv/backup/backup.sh\n```", "Run the backup script."):
             with self.subTest(task=task):
                 content = render(self.record(), task=task + "\n", extra=listing)
                 self.assert_rejected(content, "script execution requires inspected steps",
@@ -943,9 +943,9 @@ class InspectedStepsDetectionTest(InspectedStepsAssertions, unittest.TestCase):
             "orchestrator/references/workers.md \"pre-launch brief validation\" and the validator script it\n"
             "names) so a brief that authorizes starting/restarting/enabling a systemd unit or timer, or running\n"
             "a script, must include an inspected step listing (the output shape of\n"
-            "/home/deadhand/agents/tools/unit-steps) or an explicit \"steps inspected:\" section; otherwise it is\n"
+            "the workspace root's tools/unit-steps) or an explicit \"steps inspected:\" section; otherwise it is\n"
             "refused with a clear message. Refresh skills locks if the repo requires it "
-            "(python3 /home/deadhand/agents/tools/skills-lock.py is for the agents repo).\n")
+            "(python3 tools/skills-lock.py in the workspace root is for the agents repo).\n")
 
     # P6: the refusal names every uncovered target.
     def test_p6_refusal_names_each_uncovered_target_and_line(self):  # msg01
@@ -1084,7 +1084,7 @@ class InspectedStepsRound2Test(InspectedStepsAssertions, unittest.TestCase):
         self.assert_admitted("```sh\nuv run pytest -q\n```\n")
 
     def test_f4_flock_and_runuser_are_refused(self):  # nb27
-        self.assert_refused("```sh\nflock /tmp/deploy.lock ./deploy.sh\n"
+        self.assert_refused("```sh\nflock /run/lock/deploy.lock ./deploy.sh\n"
                             "runuser -u svc -- systemctl --user restart backup.service\n```\n",
                             "./deploy.sh", "backup.service")
         self.assert_refused("```sh\nlxc-attach -n 114 -- systemctl restart podly.service\n```\n", "podly.service")
@@ -1203,7 +1203,7 @@ class InspectedStepsRound3Test(InspectedStepsAssertions, unittest.TestCase):
     def test_r3_su_dash_pct_sh_flock_and_uv_options_are_refused(self):  # rd04
         self.assert_refused("```sh\nsu - root -c 'systemctl restart backup.service'\n"
                             "pct exec 114 -- sh -c \"systemctl restart podly.service\"\n"
-                            "flock -n /tmp/deploy.lock ./deploy.sh\nuv run --with rich tools/deploy.py\n```\n",
+                            "flock -n /run/lock/deploy.lock ./deploy.sh\nuv run --with rich tools/deploy.py\n```\n",
                             "backup.service", "podly.service", "./deploy.sh", "tools/deploy.py")
 
     # R4: a shell fence never inspects itself.
@@ -1375,7 +1375,7 @@ class InspectedStepsFollowupRound2Test(InspectedStepsAssertions, unittest.TestCa
     # N3b: a bare inline-code reference does not open a "run" series.
     def test_n3b_code_reference_list_is_admitted(self):  # ud03, t1478 line 59
         self.assert_admitted("- `archive/`, `publish/`, receipts and approvals move to host-only locations.\n")
-        self.assert_admitted("`/home/deadhand/agents/CLAUDE.md`, and `/home/deadhand/agents/memory/MEMORY.md`\n")
+        self.assert_admitted("`/srv/agents/CLAUDE.md`, and `/srv/agents/memory/MEMORY.md`\n")
         self.assert_refused("`./deploy.sh --apply`, then report.\n", "./deploy.sh")
 
 
