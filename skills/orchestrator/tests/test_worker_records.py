@@ -120,6 +120,63 @@ class WorkerRecordsTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertIn("BRIEF OK:", process.stdout)
 
+    def test_check_brief_refuses_uninspected_unit_action_and_script(self):
+        # #686 P5 (a1-review-1439b fn19): plain check-brief runs the inspected-steps gate.
+        brief = self.root / "brief.md"
+        brief.write_text("# Task\n\nRun `systemctl --user start backup.service`.\nThen run `./deploy.sh`.\n")
+
+        process = self.call("check-brief", brief)
+
+        self.assertEqual(process.returncode, 1, process.stdout)
+        self.assertNotIn("BRIEF OK", process.stdout)
+        self.assertIn("ERROR: line 3: systemctl action requires inspected steps for backup.service", process.stderr)
+        self.assertIn("ERROR: line 4: script execution requires inspected steps for ./deploy.sh", process.stderr)
+
+    def test_check_brief_admits_inspected_unit_action_and_stop_rules(self):
+        brief = self.root / "brief.md"
+        brief.write_text(
+            "# Task\n\nRestart backup.service.\nNever start/stop/reload/enable any other unit.\n\n"
+            "```text\nunit-steps output v1\nUnit steps: backup.service\nExecStart=/usr/bin/backup\n```\n")
+
+        process = self.call("check-brief", brief)
+
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn("BRIEF OK:", process.stdout)
+
+    def test_check_brief_admits_stop_rule_series_and_code_references(self):
+        # rv686 N3: real briefs (b1404s6, set543, b1405s1a, t1478) passed before P5 and still pass.
+        brief = self.root / "brief.md"
+        brief.write_text(
+            "# Task\n\n## Stop rules\n\n- Do not install, link, enable or start any systemd unit or timer.\n"
+            "- Do not edit any live file, run sync-context.sh, or start Claude/Codex sessions.\n"
+            "- `archive/`, `publish/`, receipts and approvals move to host-only locations.\n")
+
+        process = self.call("check-brief", brief)
+
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn("BRIEF OK:", process.stdout)
+
+    def test_check_brief_reads_the_task_of_a_structured_brief(self):
+        brief = self.root / "brief.md"
+        brief.write_text("# Task\n\n```json worker-brief\n{}\n```\n\n## Task\n\n"
+                         "Restart backup.service and report.\n")
+
+        process = self.call("check-brief", brief)
+
+        self.assertEqual(process.returncode, 1, process.stdout)
+        self.assertIn("ERROR: line 9: systemd unit action requires inspected steps for backup.service",
+                      process.stderr)
+
+    def test_check_brief_reports_side_effects_and_redaction_together(self):
+        brief = self.root / "brief.md"
+        brief.write_text("Inspect TrueNAS system.general, then run `./deploy.sh`.\n")
+
+        process = self.call("check-brief", brief)
+
+        self.assertEqual(process.returncode, 1)
+        self.assertIn("ERROR: line 1: script execution requires inspected steps for ./deploy.sh", process.stderr)
+        self.assertIn("WARNING:", process.stderr)
+
     def test_check_brief_ignores_heading_inside_tilde_fence(self):
         brief = self.root / "brief.md"
         brief.write_text(

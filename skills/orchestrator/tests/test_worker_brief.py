@@ -141,7 +141,7 @@ class WorkerBriefCommandTest(unittest.TestCase):
     def test_script_execution_requires_its_own_inspected_steps(self):
         listing = "\nunit-steps output v1\nUnit steps: backup.service\nExecStart=/usr/bin/backup\n"
         for task in ("Run `./backup.sh`.", "Execute `python3 -B tools/digest.py --dry-run`.",
-                     "```bash\nbash /tmp/backup.sh\n```", "Run the backup script."):
+                     "```bash\nbash /srv/backup/backup.sh\n```", "Run the backup script."):
             with self.subTest(task=task):
                 content = render(self.record(), task=task + "\n", extra=listing)
                 self.assert_rejected(content, "script execution requires inspected steps",
@@ -943,9 +943,9 @@ class InspectedStepsDetectionTest(InspectedStepsAssertions, unittest.TestCase):
             "orchestrator/references/workers.md \"pre-launch brief validation\" and the validator script it\n"
             "names) so a brief that authorizes starting/restarting/enabling a systemd unit or timer, or running\n"
             "a script, must include an inspected step listing (the output shape of\n"
-            "/home/deadhand/agents/tools/unit-steps) or an explicit \"steps inspected:\" section; otherwise it is\n"
+            "the workspace root's tools/unit-steps) or an explicit \"steps inspected:\" section; otherwise it is\n"
             "refused with a clear message. Refresh skills locks if the repo requires it "
-            "(python3 /home/deadhand/agents/tools/skills-lock.py is for the agents repo).\n")
+            "(python3 tools/skills-lock.py in the workspace root is for the agents repo).\n")
 
     # P6: the refusal names every uncovered target.
     def test_p6_refusal_names_each_uncovered_target_and_line(self):  # msg01
@@ -1084,7 +1084,7 @@ class InspectedStepsRound2Test(InspectedStepsAssertions, unittest.TestCase):
         self.assert_admitted("```sh\nuv run pytest -q\n```\n")
 
     def test_f4_flock_and_runuser_are_refused(self):  # nb27
-        self.assert_refused("```sh\nflock /tmp/deploy.lock ./deploy.sh\n"
+        self.assert_refused("```sh\nflock /run/lock/deploy.lock ./deploy.sh\n"
                             "runuser -u svc -- systemctl --user restart backup.service\n```\n",
                             "./deploy.sh", "backup.service")
         self.assert_refused("```sh\nlxc-attach -n 114 -- systemctl restart podly.service\n```\n", "podly.service")
@@ -1203,7 +1203,7 @@ class InspectedStepsRound3Test(InspectedStepsAssertions, unittest.TestCase):
     def test_r3_su_dash_pct_sh_flock_and_uv_options_are_refused(self):  # rd04
         self.assert_refused("```sh\nsu - root -c 'systemctl restart backup.service'\n"
                             "pct exec 114 -- sh -c \"systemctl restart podly.service\"\n"
-                            "flock -n /tmp/deploy.lock ./deploy.sh\nuv run --with rich tools/deploy.py\n```\n",
+                            "flock -n /run/lock/deploy.lock ./deploy.sh\nuv run --with rich tools/deploy.py\n```\n",
                             "backup.service", "podly.service", "./deploy.sh", "tools/deploy.py")
 
     # R4: a shell fence never inspects itself.
@@ -1267,6 +1267,136 @@ class InspectedStepsRound4Test(InspectedStepsAssertions, unittest.TestCase):
                      "qm guest exec 100 --timeout=60 -- systemctl restart backup.service"):
             with self.subTest(line=line):
                 self.assert_refused(f"```sh\n{line}\n```\n", "backup.service")
+
+
+
+class InspectedStepsFollowupTest(InspectedStepsAssertions, unittest.TestCase):
+    """Regression tests for #686: rvfx1439b review-r3 T3, T6 and review-r4 U1, U2 (probe names in comments)."""
+
+    # T3: a strict negation with an object, then a bare-verb list.
+    def test_t3_negated_object_then_verb_list_is_admitted(self):  # sa01
+        for body in ("Do not edit the config, restart, or enable any unit.\n",
+                     "Never touch the config, restart, or enable backup.service.\n",
+                     "You must not edit the config, restart, or enable any unit.\n"):
+            with self.subTest(body=body):
+                self.assert_admitted(body)
+
+    def test_t3_carry_needs_a_bare_unit_verb_and_a_strict_negation(self):  # ra05, F1 control
+        self.assert_refused("Do not edit the config, restart backup.service.\n", "backup.service")
+        self.assert_refused("Without delay, restart and enable backup.timer.\n", "backup.timer")
+        self.assert_refused("Avoid the config, restart, or enable backup.service.\n", "backup.service")
+        self.assert_refused("Do not edit the config, wait, or enable backup.service.\n", "backup.service")
+
+    # T6: unlisted wrappers; a systemctl command after a literal -- is checked.
+    def test_t6_compose_kubectl_incus_machinectl_are_refused(self):  # sc02, x03 line 2
+        for line, unit in (
+                ("docker compose exec app systemctl restart backup.service", "backup.service"),
+                ("docker compose -f ops.yml exec -T -u root app systemctl restart backup.service", "backup.service"),
+                ("docker-compose exec app sudo systemctl enable backup.timer", "backup.timer"),
+                ("kubectl exec app -- systemctl restart cleanup.service", "cleanup.service"),
+                ("kubectl exec -it app -c main -- sudo systemctl restart cleanup.service", "cleanup.service"),
+                ("incus exec 114 -- systemctl restart podly.service", "podly.service"),
+                ("lxc exec 114 -- /usr/bin/systemctl start podly.service", "podly.service"),
+                ("machinectl shell pve /usr/bin/systemctl restart sync.service", "sync.service"),
+                ("machinectl shell --uid root pve /usr/bin/systemctl restart sync.service", "sync.service")):
+            with self.subTest(line=line):
+                self.assert_refused(f"```sh\n{line}\n```\n", unit)
+
+    def test_t6_double_dash_reads_only_a_systemctl_action(self):
+        for line in ("kubectl exec app -- systemctl status cleanup.service",
+                     "kubectl exec app -- cat /etc/hostname",
+                     "grep -n -- systemctl notes.txt",
+                     "machinectl list",
+                     "docker compose ps"):
+            with self.subTest(line=line):
+                self.assert_admitted(f"```sh\n{line}\n```\n")
+
+    # U1: a placeholder written as the first list item under an empty label.
+    def test_u1_tbd_list_item_is_a_placeholder(self):  # ta03
+        issues = self.assert_refused("Run `./deploy.sh`.\n\nSteps inspected:\n\n"
+                                     "- TBD for deploy.sh, will paste the listing after reading it\n"
+                                     "- rsync and touch expected\n", "./deploy.sh")
+        self.assertIn("section at line 5 lists no steps", issues[0])
+
+    def test_u1_real_list_items_stay_admitted(self):
+        self.assert_admitted("Run `./deploy.sh`.\n\nSteps inspected:\n\n"
+                             "- deploy.sh runs rsync -a build/ /srv/app/\n- then touch /srv/app/.stamp\n")
+        self.assert_admitted("Run `./deploy.sh`.\n\nSteps inspected:\n\n"
+                             "- none of deploy.sh's steps touch the network; it runs rsync -a build/ /srv/app/\n")
+
+    # U2: qm guest exec options that take a value.
+    def test_u2_qm_guest_exec_value_options_are_refused(self):  # tb02
+        for line in ("qm guest exec 100 --synchronous 0 -- systemctl restart backup.service",
+                     "qm guest exec 100 --pass-stdin 1 --timeout 60 -- systemctl restart backup.service",
+                     "qm guest exec 100 --synchronous 0 systemctl restart backup.service"):
+            with self.subTest(line=line):
+                self.assert_refused(f"```sh\n{line}\n```\n", "backup.service")
+
+
+
+class InspectedStepsFollowupRound2Test(InspectedStepsAssertions, unittest.TestCase):
+    """Regression tests for rv686 review N1-N3 (probe names in comments)."""
+
+    # N1: the generic "--" rule reads executed command text only, never echo/grep-like programs.
+    def test_n1_echo_printf_and_inline_docs_of_double_dash_are_admitted(self):  # ua01, ua04
+        self.assert_admitted("```sh\necho -- systemctl restart backup.service\n"
+                             "printf '%s\\n' -- systemctl enable backup.timer\n```\n")
+        self.assert_admitted("The old step `kubectl exec app -- systemctl restart backup.service` is only an "
+                             "example of the `--` separator.\n")
+
+    def test_n1_double_dash_tail_is_parsed_as_a_command(self):  # ub01, ub02
+        for line, unit in (("kubectl exec app -- sh -c 'systemctl restart backup.service'", "backup.service"),
+                           ('incus exec 114 -- bash -lc "systemctl restart podly.service"', "podly.service"),
+                           ("kubectl exec app -- service backup restart", "backup.service")):
+            with self.subTest(line=line):
+                self.assert_refused(f"```sh\n{line}\n```\n", unit)
+
+    # N2: only a comma continues a negation; a colon or dash starts a new instruction.
+    def test_n2_negation_does_not_carry_across_a_colon_or_dash(self):  # uc01, uc02
+        for body in ("Do not edit the config: restart and enable backup.timer.\n",
+                     "Never touch the code -- restart and enable backup.timer.\n",
+                     "Do not stop: restart and enable backup.timer.\n"):
+            with self.subTest(body=body):
+                self.assert_refused(body, "backup.timer")
+
+    # N3a: a strict negation over a series closed by "or", each clause opening with an action verb.
+    def test_n3a_negated_stop_rule_series_are_admitted(self):  # ud01, ud02
+        for body in ("- Do not install, link, enable or start any systemd unit or timer.\n",
+                     "4. Do not edit any live file, run sync-context.sh, or start Claude/Codex sessions.\n"):
+            with self.subTest(body=body):
+                self.assert_admitted(body)
+
+    def test_n3a_series_that_hides_an_instruction_is_refused(self):  # rv686 sketch-extra s01, s02
+        self.assert_refused("Do not touch prod, restart staging.service or dev.service.\n",
+                            "staging.service", "dev.service")
+        self.assert_refused("Never edit the config, restart backup.service, or skip the tests.\n",
+                            "backup.service")
+
+    # N3b: a bare inline-code reference does not open a "run" series.
+    def test_n3b_code_reference_list_is_admitted(self):  # ud03, t1478 line 59
+        self.assert_admitted("- `archive/`, `publish/`, receipts and approvals move to host-only locations.\n")
+        self.assert_admitted("`/srv/agents/CLAUDE.md`, and `/srv/agents/memory/MEMORY.md`\n")
+        self.assert_refused("`./deploy.sh --apply`, then report.\n", "./deploy.sh")
+
+
+
+class InspectedStepsFollowupRound3Test(InspectedStepsAssertions, unittest.TestCase):
+    """Regression tests for rv686 review-r2 V1 and V2 (probe names in comments)."""
+
+    # V1: a negated series ends at its closing "or" clause.
+    def test_v1_negated_series_ends_at_its_or_clause(self):  # va02
+        self.assert_refused("Never push, merge, or deploy, restart backup.service instead.\n", "backup.service")
+        for body in ("- Do not install, link, enable or start any systemd unit or timer.\n",  # ud01
+                     "Do not edit the config, restart backup.service, or delete the logs.\n",  # vl01
+                     "Never push, merge, or deploy; report the diff instead.\n"):
+            with self.subTest(body=body):
+                self.assert_admitted(body)
+
+    # V2: a code reference does not hide the code commands after it.
+    def test_v2_code_reference_then_commands_is_refused(self):  # vc01
+        self.assert_refused("`README.md`, `./deploy.sh --apply`, `systemctl --user restart backup.service`.\n",
+                            "./deploy.sh", "backup.service")
+        self.assert_admitted("`notes.md`, `report.md` and `findings/` are the outputs.\n")  # vl02
 
 
 if __name__ == "__main__":

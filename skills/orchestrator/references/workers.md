@@ -77,7 +77,7 @@ side is right.
 - **Inspected steps.** Structured direct briefs and managed or native task
   files must include inspected steps when they authorize starting, restarting,
   or enabling a systemd unit or timer or running a script. Paste the output
-  from `python3 /home/deadhand/agents/tools/unit-steps/unit-steps.py [--user] UNIT`
+  from the workspace root's `python3 tools/unit-steps/unit-steps.py [--user] UNIT`
   with its `unit-steps output v1` marker, matching `Unit steps:` header, and
   the listed steps for each target. Review the output before sharing it. For
   a timer, list what it schedules and what the triggered service runs in a
@@ -89,15 +89,19 @@ side is right.
   includes an instruction line, so a step written as a command in prose or a
   shell fence is checked as an instruction: list inspected steps in a `text`
   fence. `none`, `TBD`, an empty label, or a short text that starts with such
-  a word ("none for deploy.sh yet") covers nothing. A pasted listing may sit in any fence or in prose; it is read as
+  a word ("none for deploy.sh yet"), also as the first list item under the
+  label ("- TBD for deploy.sh ..."), covers nothing. A pasted listing may sit in any fence or in prose; it is read as
   evidence, never as commands. The check reads each sentence and clause of
   prose ("If the tests pass, run ...", "Restart the nginx service and ...",
   "Apply the change with `systemctl ...`") and unwraps `ssh`, `pct exec`,
   `lxc-attach`, `sudo`, `su -c`, `runuser`, `env`, `VAR=value`, `timeout`,
   `nohup`, `flock`, `uv run`, `sh -c` and shell control words, so a wrapped
   command still needs its steps; `service NAME restart` counts as a systemctl
-  action; so do `qm guest exec`, `docker`/`podman exec`, `nsenter` and
-  `chroot`. Running a script with `--help` still runs it. A list after a
+  action; so do `qm guest exec`, `docker`/`podman exec`, `docker compose
+  exec`, `machinectl shell`, `nsenter` and `chroot`, and a unit action
+  after a literal `--` of any other program that runs a command (`kubectl exec
+  app --`, `incus exec 114 -- sh -c ...`); `--` after `echo`, `printf`, `grep`,
+  `git` and similar programs only ends their options. Running a script with `--help` still runs it. A list after a
   lead-in such as "Run these scripts in order:" is read as commands, and so is
   any fence when the lead-in's last clause asks to run it ("Execute this on
   pve:"). Put commands shown only as examples in `text` fences with no
@@ -108,7 +112,11 @@ side is right.
   forget to run these:" are not prohibitions, and "Don't hesitate to" or "No
   need to wait" never negate the instruction after them. A negation covers a
   comma list of bare verbs ("Do not start, stop, enable or restart any
-  unit"). Read-only `systemctl`
+  unit"; "Do not edit the config, restart, or enable any unit"), and so does a
+  series closed by "or" whose clauses each start with an action verb ("Do not
+  edit any live file, run sync-context.sh, or start sessions"). Only a comma
+  continues a negation: in "Do not edit the config: restart X" the restart is
+  an instruction. Read-only `systemctl`
   commands, descriptive sentences ("systemd can restart the unit"), lone file
   paths in a list, and ordinary references to systemd do not require a
   listing. A refusal names every uncovered target. The check validates the
@@ -140,7 +148,10 @@ side is right.
   error, even on an otherwise legacy job. Unrelated language fences and
   marker text nested inside another fence are not themselves declaration fences.
 
-Jail `check-brief --jail` inventory checks are unchanged. To use structured
+Plain `check-brief` and `check-brief --jail` run the same inspected-steps
+check on the brief's prose and fences, so a brief that authorizes an
+uninspected unit action or script there fails them too; declaration fields
+are checked with `--worker-brief`. Jail `check-brief --jail` inventory checks are otherwise unchanged. To use structured
 validation for a jail brief, replace its YAML assignment core with the
 [structured declaration](worker-brief.md), keep the jail inventory and import
 contracts, and add `--worker-brief` plus an assignment authority to the check.
@@ -247,7 +258,8 @@ WireGuard (`wg0`), or a config/secret inventory, paste the matching command and
 rule verbatim from [redaction.md](redaction.md); a paraphrase is insufficient.
 Run `python3 scripts/worker-records.py check-brief BRIEF.md` before dispatch to
 warn when a brief mentions TrueNAS, `system.general`, `wg0`, or secrets without
-that section.
+that section; it also refuses a brief that lacks inspected steps for a unit
+action or script it authorizes.
 Managed `run --preview` and `add --preview` also return per-job
 `edit_scope_warnings` for declared editable paths and literal path references
 whose symlink destinations fall outside `editable_paths`. These prose-derived warnings are advisory:
