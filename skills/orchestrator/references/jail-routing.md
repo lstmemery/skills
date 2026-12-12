@@ -13,10 +13,11 @@ Fable included, defaults to **high** effort (Matt 2026-11-20; was xhigh); until
 the image is rebuilt with the new managed settings, pass `--effort high`
 explicitly. Deep research uses
 `jail-agent --harness codex` with the jailed Codex research default:
-`gpt-6.2-astra` at xhigh effort (user instruction 2026-10-03, effort capped at
-xhigh 2026-10-12, moved from `gpt-6-astra` to `gpt-6.2-astra` 2026-11-21;
+`gpt-6.3-astra` at xhigh effort (user instruction 2026-10-03, effort capped at
+xhigh 2026-10-12, moved from `gpt-6-astra` to `gpt-6.2-astra` 2026-11-21 and to
+`gpt-6.3-astra` 2026-12-12;
 never substitute another model or effort). Launch it with an explicit
-`-m gpt-6.2-astra`; when Matt names a version, use exactly that ID.
+`-m gpt-6.3-astra`; when Matt names a version, use exactly that ID.
 Research workers keep their worker contract, including the mandatory
 independent source/claim check and the same jail privacy guard.
 Include a completion instruction in the research brief. Have the worker name
@@ -29,7 +30,7 @@ jailed Codex research fits its `deep_research` route, while jailed Claude
 work (shopping) launches with the host pane-command route. Exact jail
 model selection there is unsupported until its separate catalog is
 verified, so confirm at admission that the jail's runtime default is
-`gpt-6.2-astra` at xhigh effort and attest that exact pair in the host
+`gpt-6.3-astra` at xhigh effort and attest that exact pair in the host
 contract; if it cannot be confirmed, hold the launch — do not substitute.
 Managed jailed Codex jobs use optional `task_class` for their per-run
 stream idle timeout: `short_routine` and missing or unknown classes use

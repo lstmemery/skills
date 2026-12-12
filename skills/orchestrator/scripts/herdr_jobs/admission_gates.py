@@ -13,7 +13,7 @@ from .records import JobError, fields, load_json, parse_json, text, version
 
 
 # The only jail tuple NativeTransport.preflight admits without a model selector.
-JAIL_DEFAULT_MODEL = "gpt-6.2-astra"
+JAIL_DEFAULT_MODEL = "gpt-6.3-astra"
 JAIL_DEFAULT_EFFORT = "xhigh"
 CAPPED_EFFORTS = ("off", "none", "minimal", "low", "medium", "high", "xhigh")
 # A family is a whole word anywhere in a name; only an exact version, optionally

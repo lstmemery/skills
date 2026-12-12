@@ -21,7 +21,7 @@ Current explicit user instructions take precedence.
   tuple; Luna max is no longer a ladder primary. Never translate this request
   into Terra medium or a Claude fallback.
   A named `omp` means that distinct harness, never `pi`.
-- Deep research uses jailed Codex `gpt-6.2-astra` at xhigh (since 2026-11-21); never substitute.
+- Deep research uses jailed Codex `gpt-6.3-astra` at xhigh (since 2026-12-12; `gpt-6.2-astra` from 2026-11-21); never substitute.
   Shopping uses jailed Claude with its managed model/effort. Read
   [jail routing](references/jail-routing.md) before either route.
 - Give absolute paths for every file/folder in reports, task cards, and decision

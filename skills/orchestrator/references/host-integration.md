@@ -16,14 +16,14 @@ Copy [host-contract.example.json](../examples/host-contract.example.json) to the
 8. Check that the internal Python launcher monitor is recognized appropriately during the finite `jail-agent --harness codex exec` run. Its host-side exit record must survive agent exit. Confirm native model and effort arguments for every ordinary runtime/model combination to be enabled.
 
 For the managed jail route, after verifying the launcher and the jail's
-`gpt-6.2-astra` xhigh default, add this top-level sibling to `jail_export` in
+`gpt-6.3-astra` xhigh default, add this top-level sibling to `jail_export` in
 `host-contract.json`:
 
 ```json
 "jail_default": {
   "verified": true,
   "harness": "codex",
-  "model": "gpt-6.2-astra",
+  "model": "gpt-6.3-astra",
   "effort": "xhigh"
 }
 ```

@@ -8,7 +8,7 @@ Running workers continue: an attempt that has begun launching finishes, is
 continued, nudged or restored without these gates. A rate-limit retry starts a
 fresh worker, so its attempt passes them again with the job's own approval.
 
-- Host Astra (any version, `gpt-6-astra` and `gpt-6.2-astra` included) requires
+- Host Astra (any version, `gpt-6-astra`, `gpt-6.2-astra` and `gpt-6.3-astra` included) requires
   Matt's explicit approval of the exact preview token. Any resolved or requested
   name with `astra` as a whole word counts, wherever it appears, so a catalog
   alias or suffix cannot hide the family. A family glued to other letters
