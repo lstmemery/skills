@@ -16,7 +16,8 @@ dispatch.
 Find the owner sources, open them, and retain exact support in the shared row
 format. Supply support or an explicit could-not-verify item for each requested
 part. Note cross-slice contradictions rather than settling another slice's
-claims alone. Return the artifact path, coverage, and gaps. The coordinator owns
+claims alone. Include the complete query log required by the shared evidence
+contract with the evidence rows. Return the artifact path, coverage, and gaps. The coordinator owns
 synthesis and release; a worker does not queue its artifact. Research-only work
 does not run unrelated formatters, linters, or project-wide tests.
 

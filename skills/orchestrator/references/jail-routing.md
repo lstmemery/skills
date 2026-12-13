@@ -71,6 +71,11 @@ that points to `/work/<task>/BRIEF.md` will fail. In a fish launch script, use
 `set brief (cat BRIEF.md | string collect)` and pass `"$brief"` as a single
 prompt argument to the authorized jail command.
 
+In the research brief, require an evidence file among the flat deliverables under
+`/work/out/<run-id>-*`. It must contain the evidence rows and complete query
+log from the shared research evidence contract, including every search and
+numeric query provenance; return its path with the worker handoff.
+
 In the brief, declare deliverables as flat files under `/work/out/<run-id>-*`.
 Have the worker write `/work/out/.runs/<run-id>/result.json` last, with
 `schema: 1` and an `artifacts` array of objects with `path` and `sha256`.

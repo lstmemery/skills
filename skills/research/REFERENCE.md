@@ -36,7 +36,8 @@ source context, and a path in the active output root. Include or provide access
 to [EVIDENCE.md](EVIDENCE.md); the worker must read it.
 
 The worker returns an artifact containing evidence rows for every requested
-part or an explicit unresolved row, plus contradictions and retrieval gaps.
+part or an explicit unresolved row, plus contradictions, retrieval gaps, and
+the complete query log required by the shared evidence contract.
 Pass the artifact path and unresolved-items list, not an unsupported prose
 relay. The coordinator reads the artifact and owns scope changes, synthesis,
 claim checking, and final delivery. A worker never queues its slice artifact.
