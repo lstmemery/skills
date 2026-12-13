@@ -44,15 +44,14 @@ stale for the question, incomplete, ambiguous, contradicted, or missing.
 Record pass or the specific gap. Fix, remove, or qualify unsupported wording
 before release; an unsupported claim does not pass merely because it has a URL.
 
-
 ## Query log
 
 In the run's evidence file, record every search as it is made, including
-retries and searches that return no useful results, using these fields:
+retries and searches that return no useful results. Use these fields.
 
 `query | engine/tool | timestamp | origin of any number in the query (opened source URL / user-supplied / none)`
 
 Keep the exact query, the engine or tool used, and the search timestamp. For
-each number, identify its opened source URL or mark it user-supplied; use
+each number, identify its opened source URL or mark it user-supplied. Use
 `none` when the query contains no numbers. Return the complete query log with
 the evidence rows so the coordinator can inspect the search history.

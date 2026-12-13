@@ -11,11 +11,12 @@ FIELDS = (
 
 class ResearchQueryLogTest(unittest.TestCase):
     def test_synthetic_run_replays_every_search_and_provenance(self):
-        # These are synthetic calls and results; this test does not access a network.
+        # These calls and results are synthetic. The test uses no network.
         searches = [
             ("solar panel recycling", "search", "2026-01-01T10:00:00Z"),
             ("solar panel recycling 2024", "search", "2026-01-01T10:01:00Z"),
-            ("solar panel recycling 2024 50 percent", "search", "2026-01-01T10:02:00Z"),
+            ("solar panel recycling 2024 50 percent", "search",
+             "2026-01-01T10:02:00Z"),
         ]
         evidence_file = """Evidence rows:
 recycling | https://example.org/report | synthetic passage | 2026-01-01 | PRIMARY | opened
@@ -28,7 +29,8 @@ solar panel recycling 2024 50 percent | search | 2026-01-01T10:02:00Z | 2024: us
 """
         lines = evidence_file.splitlines()
         header = lines.index(FIELDS)
-        rows = [tuple(part.strip() for part in line.split(" | ")) for line in lines[header + 1:]]
+        rows = [tuple(part.strip() for part in line.split(" | "))
+                for line in lines[header + 1:]]
         self.assertEqual([row[:3] for row in rows], searches)
         self.assertEqual([row[3] for row in rows], [
             "none", "2024: user-supplied",
@@ -42,7 +44,8 @@ solar panel recycling 2024 50 percent | search | 2026-01-01T10:02:00Z | 2024: us
         deep = (ROOT / "skills/deep-research/REFERENCE.md").read_text()
         jail = (ROOT / "skills/orchestrator/references/jail-routing.md").read_text()
         self.assertIn(FIELDS, evidence)
-        self.assertTrue(evidence.rstrip().endswith("the evidence rows so the coordinator can inspect the search history."))
+        self.assertTrue(evidence.rstrip().endswith(
+            "the evidence rows so the coordinator can inspect the search history."))
         for contract in (focused, deep, jail):
             self.assertIn("query log", " ".join(contract.split()))
         self.assertIn("/work/out/<run-id>-*", jail)
