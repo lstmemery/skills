@@ -44,6 +44,9 @@ records only for that consumer, substantial volume, or independent workers.
 
 ## Evidence and cost rules
 
+Follow the shared [research evidence contract](../research/EVIDENCE.md),
+including its search guidance.
+
 Prefer current authorized cart/checkout observations for the exact session and
 basket, then first-party retailer terms/APIs/feeds, carrier/customs schedules,
 structured commerce data, and independent reporting. Aggregators and snippets

@@ -4,6 +4,16 @@ Shared by focused investigations and deep research. Load when building an
 evidence table or checking an investigation's claims. A single lookup keeps
 this same substance with its answer without requiring a table.
 
+## Search before guessing
+
+For estimates, distributions, or typical values (including prices, rates, fees,
+percentiles, and ranges), use source-finding queries without a candidate value.
+Include a number only to check a figure already seen in an opened source or given
+by the user, and record where that figure came from. Typical or percentile
+claims require a representative source, such as a survey, official or
+administrative dataset, or published fee schedule. Matching pages alone are not
+representative evidence.
+
 ## Sources and records
 
 Use sources that own the claim: official documents, source code, specifications,
