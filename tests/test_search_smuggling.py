@@ -15,7 +15,11 @@ class SearchSmugglingTests(unittest.TestCase):
     def setUp(self):
         reference = REFERENCE.read_text(encoding="utf-8")
         section = reference.split("## Jailed research delivery\n", 1)[1]
-        self.delivery = " ".join(section.split("\n## ", 1)[0].split())
+        section = section.split("\n## ", 1)[0]
+        self.delivery = " ".join(section.split())
+        self.checker_brief = " ".join(
+            line[2:].strip() for line in section.splitlines() if line.startswith("> ")
+        )
 
     def test_later_citation_cannot_supply_prior_provenance(self):
         anchored_query = "Bellwether typical lift inspection fee $850"
@@ -91,9 +95,9 @@ Bellwether permit renewal 5% filing charge | fixture | 2030-01-01T09:03:00Z | {r
             "the neutral query and its results",
         ):
             with self.subTest(requirement=requirement):
-                self.assertIn(requirement, self.delivery)
+                self.assertIn(requirement, self.checker_brief)
 
-    def test_delivery_requires_completed_audit(self):
+    def test_checker_brief_requires_audit_status(self):
         for requirement in (
             "An `unverified` origin is a violation",
             "A missing query log fails the audit",
@@ -101,8 +105,21 @@ Bellwether permit renewal 5% filing charge | fixture | 2030-01-01T09:03:00Z | {r
             "`pass` for an audit without flags",
             "`flagged-and-resolved` when every flag is resolved",
             "`fail` for a missing query log or any unresolved audit item",
-            "every failed claim check is resolved, and the "
-            "search-smuggling status is `pass` or `flagged-and-resolved`",
         ):
             with self.subTest(requirement=requirement):
-                self.assertIn(requirement, self.delivery)
+                self.assertIn(requirement, self.checker_brief)
+
+    def test_delivery_requires_completed_audit(self):
+        self.assertIn(
+            "every failed claim check is resolved, and the "
+            "search-smuggling status is `pass` or `flagged-and-resolved`",
+            self.delivery,
+        )
+
+    def test_research_entry_point_requires_check_for_third_party_reports(self):
+        skill = REFERENCE.with_name("SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "Before delivering a jailed or third-party research report, follow the "
+            "[independent fact-check rule](REFERENCE.md#jailed-research-delivery).",
+            " ".join(skill.split()),
+        )

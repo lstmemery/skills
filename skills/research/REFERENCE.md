@@ -27,30 +27,29 @@ each claim and record what changed and the result of the recheck.
 Give the checker the original user input, the report, the run's query log,
 and the source-opening history. Use this instruction in the checker brief:
 
-> Verify every cited claim against its primary source, then audit the query
-> log for candidate answers without prior provenance. Independently check
-> flagged claims, correct and recheck the report, and record the evidence and
-> search-smuggling status in `fact-check.md`.
-
-1. Read the run's query log. Its fields are
-   `query | engine/tool | timestamp | origin of any number in the query (opened source URL / user-supplied / none)`.
-   An `unverified` origin is a violation. A missing query log fails the audit.
-2. Flag any candidate answer in a query (a dollar figure, percentage, numeric
-   range, or other specific answer) unless it was available before the query ran
-   in user input or an opened source. Verify the provenance against the original
-   input or the source passage and opening time. Flag a claimed source
-   opened after the query, even if it supports the final report's wording.
-3. For each flagged estimate or typical-value claim, rerun the search without
-   the candidate answer or consult a representative source such as a survey or
-   official dataset. Compare the evidence with the claim and correct or qualify
-   the report if it differs. In `fact-check.md`, record the flagged query, the
-   provenance gap, the neutral query and its results (or the representative
-   source and what it showed), and the outcome. Record a disposition for every
-   other flag, including whether it affected a retained claim and how that claim
-   was independently verified or corrected.
-4. Add a `search-smuggling:` line to `fact-check.md` with `pass` for an audit
-   without flags, `flagged-and-resolved` when every flag is resolved, or `fail`
-   for a missing query log or any unresolved audit item.
+> First, check every cited claim against its primary source. Correct the report
+> and recheck each correction. In `fact-check.md` beside the report, identify
+> the evidence for each claim, what changed, and the result of each recheck.
+>
+> 1. Read the run's query log. Its fields are
+>    `query | engine/tool | timestamp | origin of any number in the query (opened source URL / user-supplied / none)`.
+>    An `unverified` origin is a violation. A missing query log fails the audit.
+> 2. Flag any candidate answer in a query (a dollar figure, percentage, numeric
+>    range, or other specific answer) unless it was available before the query ran
+>    in user input or an opened source. Verify the provenance against the original
+>    input or the source passage and opening time. Flag a claimed source
+>    opened after the query, even if it supports the final report's wording.
+> 3. For each flagged estimate or typical-value claim, rerun the search without
+>    the candidate answer or consult a representative source such as a survey or
+>    official dataset. Compare the evidence with the claim and correct or qualify
+>    the report if it differs. In `fact-check.md`, record the flagged query, the
+>    provenance gap, the neutral query and its results (or the representative
+>    source and what it showed), and the outcome. Record a disposition for every
+>    other flag, including whether it affected a retained claim and how that claim
+>    was independently verified or corrected. Recheck any further corrections.
+> 4. Add a `search-smuggling:` line to `fact-check.md` with `pass` for an audit
+>    without flags, `flagged-and-resolved` when every flag is resolved, or `fail`
+>    for a missing query log or any unresolved audit item.
 
 The coordinator delivers the corrected report once `fact-check.md` is present,
 the evidence is complete, every failed claim check is resolved, and the
