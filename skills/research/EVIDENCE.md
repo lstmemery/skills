@@ -46,12 +46,18 @@ before release; an unsupported claim does not pass merely because it has a URL.
 
 ## Query log
 
-In the run's evidence file, record every search as it is made, including
-retries and searches that return no useful results. Use these fields.
+Record every submitted search as it is made in the run's evidence file,
+including each query in a batch, failed attempts, retries, and empty results.
+When a single lookup keeps its evidence with the answer, keep its search
+rows there. Use these fields.
 
 `query | engine/tool | timestamp | origin of any number in the query (opened source URL / user-supplied / none)`
 
 Keep the exact query, the engine or tool used, and the search timestamp. For
-each number, identify its opened source URL or mark it user-supplied. Use
-`none` when the query contains no numbers. Return the complete query log with
-the evidence rows so the coordinator can inspect the search history.
+each number, give the URL of the opened source where you saw it before the
+search or mark it `user-supplied`. Use `none` for a query without numbers. If
+a submitted query contains a number that lacks either origin, keep the row and
+mark that number `unverified (violation)`. Preserve the provenance at
+submission time, even if a later search finds the number. Return the complete
+query log with the evidence rows so the coordinator can inspect the search
+history.
