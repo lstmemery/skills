@@ -1,8 +1,21 @@
 # Research evidence contract
 
-Shared by focused investigations and deep research. Load when building an
-evidence table or checking an investigation's claims. A single lookup keeps
-this same substance with its answer without requiring a table.
+Shared by research, deep research, and shopping. Read before searching for
+sources, building evidence records, or checking claims. A single lookup can
+keep its evidence with the answer.
+
+## Search before guessing
+
+For estimates, distributions, or typical values (including prices, rates, fees,
+percentiles, and ranges), use source-finding queries without candidate values.
+Include a candidate value only to check a figure already seen in an opened
+source or given by the user. Fixed inputs such as a requested year or model
+number can narrow the search when supplied by the user or established by an
+opened source. Record the origin of each number in the query.
+
+Typical or percentile claims require a representative source, such as a survey,
+official or administrative dataset, or published fee schedule. Treat matching
+pages as discovery leads until representative coverage is established.
 
 ## Sources and records
 
@@ -43,3 +56,21 @@ complete, sufficiently current passage twice. Fetch again when evidence is
 stale for the question, incomplete, ambiguous, contradicted, or missing.
 Record pass or the specific gap. Fix, remove, or qualify unsupported wording
 before release; an unsupported claim does not pass merely because it has a URL.
+
+## Query log
+
+Record every submitted search as it is made in the run's evidence file,
+including each query in a batch, failed attempts, retries, and empty results.
+When a single lookup keeps its evidence with the answer, keep its search
+rows there. Use these fields.
+
+`query | engine/tool | timestamp | origin of any number in the query (opened source URL / user-supplied / none)`
+
+Keep the exact query, the engine or tool used, and the search timestamp. For
+each number, give the URL of the opened source where you saw it before the
+search or mark it `user-supplied`. Use `none` for a query without numbers. If
+a submitted query contains a number that lacks either origin, keep the row and
+mark that number `unverified (violation)`. Preserve the provenance at
+submission time, even if a later search finds the number. Return the complete
+query log with the evidence rows so the coordinator can inspect the search
+history.

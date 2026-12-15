@@ -35,11 +35,13 @@ For a delegated focused investigation, give one bounded question, non-goals,
 source context, and a path in the active output root. Include or provide access
 to [EVIDENCE.md](EVIDENCE.md); the worker must read it.
 
-The worker returns an artifact containing evidence rows for every requested
-part or an explicit unresolved row, plus contradictions and retrieval gaps.
-Pass the artifact path and unresolved-items list, not an unsupported prose
-relay. The coordinator reads the artifact and owns scope changes, synthesis,
-claim checking, and final delivery. A worker never queues its slice artifact.
+Write the worker evidence artifact with support or an explicit unresolved
+row for every requested part, contradictions, and retrieval gaps. Record
+every submitted search, including failed attempts and retries, in the artifact's
+query log using the shared evidence contract. Return the evidence artifact
+path and unresolved items. The coordinator reads the artifact and owns scope
+changes, synthesis, claim checking, and final delivery. A worker never queues
+its slice artifact.
 
 ## Retrieval and worker recovery
 
