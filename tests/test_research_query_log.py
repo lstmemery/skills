@@ -204,6 +204,24 @@ class ResearchQueryLogTest(unittest.TestCase):
             " ".join(output.split()),
         )
 
+    def test_canonical_contracts_require_every_search_outcome(self):
+        contracts = (
+            (ROOT / "skills/research/EVIDENCE.md", "Query log"),
+            (JAIL_TEMPLATE, "Research output"),
+        )
+        required_cases = {"each query in a batch", "failed attempts", "retries", "empty results"}
+        for path, heading in contracts:
+            with self.subTest(contract=path.name):
+                passage = section(path.read_text(encoding="utf-8"), heading)
+                directive = re.search(
+                    r"(?:^|\.)\s*Record every submitted search\b[^.]*?\bincluding ([^.]+)\.",
+                    " ".join(passage.split()),
+                )
+                self.assertIsNotNone(directive, "Require recording every submitted search")
+                cases = set(re.split(r",\s*(?:and\s+)?|\s+and\s+", directive[1]))
+                missing = required_cases - cases
+                self.assertFalse(missing, f"Missing required search cases: {', '.join(sorted(missing))}")
+
     def test_worker_handoffs_require_each_submitted_search_in_the_evidence_artifact(self):
         shared = (ROOT / "skills/research/EVIDENCE.md").read_text(encoding="utf-8")
         query_log = " ".join(section(shared, "Query log").split())
