@@ -27,10 +27,11 @@ papers. Search snippets and model memory are leads. A prior report is a
 ## Choose the path
 
 - **Single lookup:** one fact or owner document. Inspect relevant supplied
-  context, open the source, answer from the supporting passage, cite it, and
-  state material limitations. Compare the final wording, units, qualifiers,
-  and date with that passage before returning. Keep the evidence with the
-  answer; no separate plan, evidence table, or audit artifact is required.
+  context and read [EVIDENCE.md](EVIDENCE.md) before searching. Open the source,
+  answer from the supporting passage, cite it, and state material limitations.
+  Compare the final wording, units, qualifiers, and date with the passage before
+  returning. Keep evidence and any search records with the answer. If the run
+  requires an evidence artifact, keep the full evidence and search records there.
 - **Focused investigation:** several disputed claims, a few sources, or a short
   causal chain. Follow the investigation below.
 - **Broad or high-stakes investigation:** load and follow skill `deep-research`
@@ -48,9 +49,9 @@ observed.
    audience, recency boundary, relevant definitions, exclusions, and stop rule
    in a compact note. Infer ordinary details; ask only when a missing decision
    would materially change the answer.
-2. **Gather.** Read [EVIDENCE.md](EVIDENCE.md) for the shared source, evidence-row,
-   and claim-check contract. Find and open owner sources. Keep one evidence
-   table with support or an explicit gap for each requested part.
+2. **Gather.** Read [EVIDENCE.md](EVIDENCE.md) before searching for sources.
+   Find and open owner sources. Keep one evidence table with support or an
+   explicit gap for each requested part.
 3. **Synthesize and check.** Map findings to evidence; resolve contradictions
    or carry both claims into the gap statement. Separate recommendations from
    source claims. Apply the shared claim check to all retained material claims,

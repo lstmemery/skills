@@ -1,18 +1,21 @@
 # Research evidence contract
 
-Shared by focused investigations and deep research. Load when building an
-evidence table or checking an investigation's claims. A single lookup keeps
-this same substance with its answer without requiring a table.
+Shared by research, deep research, and shopping. Read before searching for
+sources, building evidence records, or checking claims. A single lookup can
+keep its evidence with the answer.
 
 ## Search before guessing
 
 For estimates, distributions, or typical values (including prices, rates, fees,
-percentiles, and ranges), use source-finding queries without a candidate value.
-Include a number only to check a figure already seen in an opened source or given
-by the user, and record where that figure came from. Typical or percentile
-claims require a representative source, such as a survey, official or
-administrative dataset, or published fee schedule. Matching pages alone are not
-representative evidence.
+percentiles, and ranges), use source-finding queries without candidate values.
+Include a candidate value only to check a figure already seen in an opened
+source or given by the user. Fixed inputs such as a requested year or model
+number can narrow the search when supplied by the user or established by an
+opened source. Record the origin of each number in the query.
+
+Typical or percentile claims require a representative source, such as a survey,
+official or administrative dataset, or published fee schedule. Treat matching
+pages as discovery leads until representative coverage is established.
 
 ## Sources and records
 

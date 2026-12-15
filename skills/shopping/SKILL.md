@@ -28,6 +28,15 @@ quantity, seller/fulfillment, membership/payment constraints, deadline, and
 return tolerance. Ask only for missing inputs that can change the result;
 a coarse location can support a range with a checkout check.
 
+Before searching on either path, apply the following rules. Read the shared
+[research evidence contract](../research/EVIDENCE.md) when available.
+Use source-finding queries without candidate prices, fees, or other estimates.
+Include a candidate value only to check a figure already seen in an opened
+source or given by the user. Include fixed inputs such as model numbers and
+pack counts when supplied by the user or established by an opened source.
+Typical or percentile claims require a representative source, such as a survey,
+official dataset, or published fee schedule.
+
 - **Focused query:** one coupon, offer, stock observation, or shipping question.
   Read the applicable sources, follow only the needed validation/cost reference,
   and return the result, terms, timestamped support, and limitations. A ranked
@@ -37,15 +46,15 @@ a coarse location can support a range with a checkout check.
   destination-specific total and confidence, then delivery and return fit.
 
 Use one durable run artifact containing inputs, evidence, decisions, and gaps
-by default; the concise answer/report can serve for a focused query. Follow the
-runtime's output and delivery contract. If an existing consumer requires the
-seven-file record format, preserve it using [RECORDS.md](RECORDS.md). Split
-records only for that consumer, substantial volume, or independent workers.
+by default. Keep every submitted query with its engine or tool, timestamp, and
+the origin of each number alongside the evidence. Follow the runtime's output
+and delivery contract. A focused query can keep these records inline in the
+concise answer or report. For the existing seven-file record format, follow
+[RECORDS.md](RECORDS.md) and keep the search history with the run metadata in
+`run.json`. Split records only for an existing consumer, substantial volume,
+or independent workers.
 
 ## Evidence and cost rules
-
-Follow the shared [research evidence contract](../research/EVIDENCE.md),
-including its search guidance.
 
 Prefer current authorized cart/checkout observations for the exact session and
 basket, then first-party retailer terms/APIs/feeds, carrier/customs schedules,
