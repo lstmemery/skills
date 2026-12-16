@@ -204,6 +204,24 @@ class ResearchQueryLogTest(unittest.TestCase):
             " ".join(output.split()),
         )
 
+    def test_codex_hosted_search_has_a_nonblocking_candidate_value_reminder(self):
+        output = section(research_brief(), "Research output")
+        reminder = next(
+            (paragraph for paragraph in output.split("\n\n")
+             if paragraph.startswith("For Codex hosted WebSearch,")),
+            "",
+        )
+        reminder = " ".join(reminder.split())
+        for requirement in (
+            "nonblocking reminder for currency amounts, percentages, rates, and numeric ranges",
+            "a source you opened before the search or that the user supplied it",
+            "search again with neutral terms and omit the value",
+            "A standalone year needs no reminder",
+            "Keep the original query and any `unverified (violation)` entry in the log",
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, reminder)
+
     def test_canonical_contracts_require_every_search_outcome(self):
         contracts = (
             (ROOT / "skills/research/EVIDENCE.md", "Query log"),
