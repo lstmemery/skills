@@ -74,7 +74,7 @@ def run_sample(directory, *, include_unsupported_search=False):
     """Follow the jailed research output instructions for a fictional fee survey."""
     brief = research_brief()
     output = section(brief, "Research output")
-    evidence_path = directory / re.search(r"`/work/out/([^`]+)`", output)[1]
+    evidence_path = directory / re.search(r"`\{\{workspace-root\}\}/([^`]+)`", output)[1]
     evidence_columns, query_columns = re.findall(r"^`([^`]+ \| [^`]+)`$", output, re.M)
     trace_path = directory / "offline-tool-trace.ndjson"
     tools = OfflineResearchTools(trace_path)
@@ -188,7 +188,7 @@ class ResearchQueryLogTest(unittest.TestCase):
         brief = research_brief()
         output = section(brief, "Research output")
         declaration = inventory(brief)
-        filename = re.search(r"`/work/out/([^`]+)`", output)[1]
+        filename = re.search(r"`\{\{workspace-root\}\}/([^`]+)`", output)[1]
         self.assertEqual(Path(filename).name, filename)
         self.assertIn(filename, declaration["artifact_paths"])
         self.assertIn(

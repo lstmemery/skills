@@ -84,7 +84,7 @@ bytes. Do not create publish or queue markers.
 
 ## Research output
 
-Write `/work/out/{{run-id}}-evidence.md` during the run. Include a row for
+Write `{{workspace-root}}/{{run-id}}-evidence.md` during the run. Include a row for
 each requested claim with opened evidence or an explicit unresolved gap.
 
 `claim | URL or supplied source path | exact quote or number | retrieved_at | source_role | status`
