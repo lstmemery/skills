@@ -105,12 +105,13 @@ with neither origin, keep its row and mark that number `unverified (violation)`.
 Keep the origin as it stood when you submitted the query, even if you find
 the number in a source later.
 
-For Codex hosted WebSearch, use a nonblocking reminder for currency amounts,
-percentages, rates, and numeric ranges. Confirm that the value came from a
-source you opened before the search or that the user supplied it. If you cannot
-confirm its origin, search again with neutral terms and omit the value. A
-standalone year needs no reminder. Keep the original query and any
-`unverified (violation)` entry in the log.
+For Codex hosted WebSearch, check each query immediately after submitting it
+and before relying on its results. Use a nonblocking reminder for currency
+amounts, percentages, rates, and numeric ranges. Confirm that the value came
+from a source you opened before the search or that the user supplied it. If you
+cannot confirm its origin, omit the value and search again with neutral terms
+before relying on results. A standalone year needs no reminder. Keep the
+original query and any `unverified (violation)` entry in the log.
 
 Return the evidence path in the worker result and include the flat filename
 and final SHA-256 digest in the jail import declaration.

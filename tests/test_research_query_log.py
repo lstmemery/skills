@@ -213,9 +213,10 @@ class ResearchQueryLogTest(unittest.TestCase):
         )
         reminder = " ".join(reminder.split())
         for requirement in (
+            "check each query immediately after submitting it and before relying on its results",
             "nonblocking reminder for currency amounts, percentages, rates, and numeric ranges",
             "a source you opened before the search or that the user supplied it",
-            "search again with neutral terms and omit the value",
+            "omit the value and search again with neutral terms before relying on results",
             "A standalone year needs no reminder",
             "Keep the original query and any `unverified (violation)` entry in the log",
         ):
