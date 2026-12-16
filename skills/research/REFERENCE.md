@@ -24,8 +24,36 @@ source. The checker corrects the report and rechecks each correction. Keep one
 record, `fact-check.md`, beside the corrected report. Identify the evidence for
 each claim and record what changed and the result of the recheck.
 
-The coordinator delivers the corrected report once the record is present,
-the evidence is complete, and every failed check is resolved. For a report the
+Give the checker the original user input, the report, the run's query log,
+and the source-opening history. Use this instruction in the checker brief:
+
+> First, check every cited claim against its primary source. Correct the report
+> and recheck each correction. In `fact-check.md` beside the report, identify
+> the evidence for each claim, what changed, and the result of each recheck.
+>
+> 1. Read the run's query log. Its fields are
+>    `query | engine/tool | timestamp | origin of any number in the query (opened source URL / user-supplied / none)`.
+>    An `unverified` origin is a violation. A missing query log fails the audit.
+> 2. Flag any candidate answer in a query (a dollar figure, percentage, numeric
+>    range, or other specific answer) unless it was available before the query ran
+>    in user input or an opened source. Verify the provenance against the original
+>    input or the source passage and opening time. Flag a claimed source
+>    opened after the query, even if it supports the final report's wording.
+> 3. For each flagged estimate or typical-value claim, rerun the search without
+>    the candidate answer or consult a representative source such as a survey or
+>    official dataset. Compare the evidence with the claim and correct or qualify
+>    the report if it differs. In `fact-check.md`, record the flagged query, the
+>    provenance gap, the neutral query and its results (or the representative
+>    source and what it showed), and the outcome. Record a disposition for every
+>    other flag, including whether it affected a retained claim and how that claim
+>    was independently verified or corrected. Recheck any further corrections.
+> 4. Add a `search-smuggling:` line to `fact-check.md` with `pass` for an audit
+>    without flags, `flagged-and-resolved` when every flag is resolved, or `fail`
+>    for a missing query log or any unresolved audit item.
+
+The coordinator delivers the corrected report once `fact-check.md` is present,
+the evidence is complete, every failed claim check is resolved, and the
+search-smuggling status is `pass` or `flagged-and-resolved`. For a report the
 coordinator researched and checked directly inline, such as a single lookup,
 record that basis in the delivery results.
 

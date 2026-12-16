@@ -107,11 +107,11 @@
     },
     {
       "name": "research",
-      "coverage": "no-suite",
-      "suites": [],
+      "coverage": "suite",
+      "suites": ["tests/test_search_smuggling.py"],
       "routing_critical": true,
       "triggers": "skills/research/tests/trigger-cases.json",
-      "rationale": "Prose-only lookup recipe (SKILL.md plus EVIDENCE and REFERENCE); no executable code. The route-broad-work-to-deep-research boundary is guarded by trigger fixtures."
+      "rationale": null
     },
     {
       "name": "retro",
