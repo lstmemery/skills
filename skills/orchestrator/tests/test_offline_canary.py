@@ -39,6 +39,15 @@ def with_digest(evidence):
     return {**evidence, "decision_sha256": canary.digest(canary.encoded(evidence["decision"]))}
 
 
+class FixtureTargetsTest(unittest.TestCase):
+    def test_packaged_canary_targets_exist(self):
+        for suite in canary.SUITES:
+            if suite.repo == "skills":
+                with self.subTest(suite=suite.name):
+                    _, missing = canary.available_targets(SCRIPTS.parent / "tests", suite.targets)
+                    self.assertEqual(missing, [])
+
+
 class LaunchEvidenceTest(unittest.TestCase):
     def record(self, evidence):
         with tempfile.TemporaryDirectory() as temporary:

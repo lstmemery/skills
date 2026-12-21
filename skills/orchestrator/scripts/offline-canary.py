@@ -110,16 +110,17 @@ SUITES = (
         "test_bad_artifacts.CapabilityGapTest.test_blocked_decision_without_a_capability_claim_is_unaffected",
     )),
     Suite("guard_cli_boundary_1474", "agents", AGENTS_TESTS, (
-        "test_boundary_recording.GuardCliBoundaryTests.test_normal_output_filters_marker_and_preserves_benign_content",
-        "test_boundary_recording.GuardCliBoundaryTests.test_error_output_is_filtered_before_cli_result",
-        "test_boundary_recording.GuardCliBoundaryTests.test_two_separate_invocations_are_filtered",
-        "test_boundary_recording.GuardCliBoundaryTests.test_synthetic_diagnostic_shapes_at_guard_cli",
-        "test_boundary_recording.GuardCliBoundaryTests.test_scanner_failure_withholds_all_output",
+        "test_boundary_recording.AdapterBoundaryTests.test_normal_output_filters_marker_and_preserves_benign_content",
+        "test_boundary_recording.AdapterBoundaryTests.test_error_output_is_filtered_before_guard_result",
+        "test_boundary_recording.AdapterBoundaryTests.test_two_separate_invocations_are_filtered",
+        "test_boundary_recording.AdapterBoundaryTests.test_synthetic_diagnostic_shapes_through_adapter",
+        "test_boundary_recording.AdapterBoundaryTests.test_scanner_failure_withholds_all_output",
+        "test_boundary_recording.AdapterBoundaryTests.test_adapter_payload_for_a_denied_command_carries_no_fixture",
     )),
     Suite("brief_readability_1476", "skills", SKILLS_TESTS, (
         "test_transport.TransportTest.test_jail_preflight_refuses_an_unreadable_worker_path_named_in_brief",
         "test_transport.TransportTest.test_jail_preflight_accepts_declared_worker_input_and_rejects_host_spelling",
-        "test_transport.TransportTest.test_jail_preflight_checks_each_input_in_a_single_instruction",
+        "test_transport.TransportTest.test_jail_preflight_checks_each_input_in_an_inventory_group",
     )),
     Suite("attempt_stall_1476", "skills", SKILLS_TESTS, (
         "test_jobs.JobsTest.test_codex_timer_does_not_prevent_timeout_or_release_the_worker_slot",

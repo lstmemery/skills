@@ -31,7 +31,7 @@ inputs, and any staged, unstaged, or untracked changes are outside the test.
 | Incident | Scope exercised |
 | --- | --- |
 | #1475 bad artifacts | Fake reviews, missing or mismatched worker results, stale candidate heads, a silent worker, and unsupported capability claims |
-| #1474 guard CLI boundary | Synthetic output, errors, repeated guard invocations, and scanner failure through the guard CLI |
+| #1474 guard CLI boundary | Adapter payloads, synthetic output, errors, repeated calls, scanner failure and a denied command |
 | #1476 brief readability | Jail preflight with readable and unreadable logical inputs |
 | #1476 stall | Polling, progress fingerprints, current-attempt timing, and stalled or ambiguous observations |
 | #1476 slot release | Delayed and mismatched release receipts and preservation of the current reservation |
@@ -64,7 +64,7 @@ IDs, the compatibility fixture's digest, the case IDs and outcomes, and the
 review that confirms equivalent coverage. Use that supplemental evidence to
 resolve the coverage gap for the rollout decision.
 
-The guard fixture measures guard process output and status. It leaves
+The guard fixture measures the adapter response and guard process output and status. It leaves
 provider-facing serialization, streaming, tool retries, alternate executors,
 and real harness hooks unmeasured. Obtain separate synthetic evidence at the
 supported adapter's actual request serialization boundary before clearing
