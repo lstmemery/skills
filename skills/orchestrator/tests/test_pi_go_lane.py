@@ -24,7 +24,11 @@ class PiGoLaneTest(unittest.TestCase):
         self.job = {'job_id': 'summary', 'name': 'Summary', 'task_kind': 'ordinary',
                     'task_file': 'task.md', 'cwd': str(self.root),
                     'output_expectation': 'Summary', 'writes_repository': False}
-        self.policy = PACKAGE / 'launch-policy.json'
+        self.policy = self.root / 'policy.json'
+        config = json.loads((PACKAGE / 'launch-policy.json').read_text())
+        config['model_ladder']['csv'] = str(PACKAGE / 'model-ladder.csv')
+        config['pi_lane']['enabled'] = True
+        self.policy.write_text(json.dumps(config))
         self.assessment = {'task_class': 'summary',
                            'difficulty_evidence': {'source': 'task.md', 'summary': 'Bounded synthesis'},
                            'sufficiency_reason': 'Use the approved temporary Go capacity for this task.'}
@@ -69,11 +73,7 @@ class PiGoLaneTest(unittest.TestCase):
         ):
             with self.subTest(values=values), self.assertRaises(JobError):
                 self.request(**{'pi_lane': True, 'routing_assessment': self.assessment, **values})
-        config = json.loads(self.policy.read_text())
-        config['model_ladder']['csv'] = str(PACKAGE / 'model-ladder.csv')
-        config['pi_lane']['enabled'] = False
-        self.policy = self.root / 'disabled-policy.json'
-        self.policy.write_text(json.dumps(config))
+        self.policy = PACKAGE / 'launch-policy.json'
         with self.assertRaisesRegex(JobError, 'disabled'):
             self.request(pi_lane=True, model_level=1)
         self.assertEqual(self.request()['jobs'][0]['provider'], 'codex')

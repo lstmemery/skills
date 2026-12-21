@@ -1,4 +1,7 @@
-# Temporary Pi / OpenCode Go lane
+# Retired Pi / OpenCode Go lane
+
+The temporary lane was retired on 2026-12-07 after the monthly quota ran out.
+The examples below document the saved request format. New opt-ins hold.
 
 Matt approved this temporary opt-in lane on 2026-11-12, to use the remaining
 OpenCode Go subscription before cancellation. It does not change the primary
@@ -68,7 +71,6 @@ falls back to Pi's persisted catalog (`models-store.json` in the agent
 directory), whose entries come from Pi's remote catalog refresh; it parses the
 file read-only, matches provider and id exactly, and fails closed otherwise.
 
-When Matt cancels Go, set `pi_lane.enabled` to false in the policy. New opt-ins
-then hold; never change their provider automatically. Reconcile already-started
-workers under the existing lease/cleanup rules. Saved runs remain pinned and
-need explicit disposition; disabling new routing does not kill or reroute them.
+The canonical policy sets `pi_lane.enabled` to false. Saved runs retain their
+original provider and need explicit disposition. Use managed reconciliation
+to preserve their output and leases until the runtime verifies disposition.

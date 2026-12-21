@@ -76,9 +76,9 @@ Every effect checks the unchanged spec and resolved model, an admitted attempt
 identity, and the actual shared lease. A boolean in a worker record is not proof
 of admission. Retry-ready workers rediscover capabilities before a fresh start.
 
-The [temporary Pi Go lane](pi-go-lane.md) adds an explicit `pi_lane: true`
-opt-in with `model_level` 1–6. Its decision also binds the lane policy hash; it
-never selects a CSV fallback or changes a jail route.
+The [retired Pi Go lane](pi-go-lane.md) used `pi_lane: true` with
+`model_level` 1–6. New opt-ins hold. Saved routes record the original provider
+and lane policy hash.
 
 ## Holds, evidence and lease lifetime
 

@@ -7,7 +7,7 @@ Current explicit user instructions take precedence.
 - Run up to 4 workers at once; use concurrency 4 unless quota, a shared resource,
   or the user says otherwise (Matt 2026-10-27).
 - Delegate substantive execution and review; keep coordination, task state, and
-  user communication small. Prefer fast coordinators, with no exact model pinned.
+  user communication small. Prefer fast coordinators, with no exact model pinned, except Codex coordinators and drains (next rule).
 - Honor explicit model/effort requests. Change defaults only through an accepted
   policy update backed by a task-class comparison. For ordinary workers, choose
   the suitable starting level of the cost-conscious CSV ladder and escalate on
@@ -15,7 +15,7 @@ Current explicit user instructions take precedence.
   The temporary [Pi / OpenCode Go lane](references/pi-go-lane.md) is opt-in, uses
   its own level-1–6 mapping, and is never an automatic fallback.
 - Follow the executable [admission gates](references/admission-gates.md) for Astra approval, frontier effort caps, Codex quota, and dated exceptions.
-- "Work to exhaustion" means stop at 10% left in either Codex window, not 0: at the gate the coordinator also stops its own turns (no new rounds or polling), lets running workers finish, records state and wraps up. Run Codex coordinators on `gpt-6.2-sol`, never the host-Astra default (Matt 2026-12-06).
+- "Work to exhaustion" means stop at 10% left in either Codex window, not 0: at the gate the coordinator also stops its own turns (no new rounds or polling), lets running workers finish, records state and wraps up. Run Codex coordinators and overnight drains on `gpt-6.2-sol` at `xhigh`, never the interactive host-Astra default, which stays for hand-started sessions (Matt 2026-12-06, 2026-12-12). Verify the effective model and effort before launch with the host's coordinator identity resolver (the local orchestration authority names it); worker admission is separate.
 - "Luna agents" or "luna workers" means Codex `gpt-6-luna` at max effort,
   pinned independently of the integer ladder through a complete explicit Codex
   tuple; Luna max is no longer a ladder primary. Never translate this request
