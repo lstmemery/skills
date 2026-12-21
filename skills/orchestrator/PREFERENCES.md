@@ -32,7 +32,9 @@ Current explicit user instructions take precedence.
   `scripts/lease-worktree.py`. An explicitly approved existing checkout may use
   `repository_checkout` as described in [managed jobs](references/managed-jobs.md).
   Other work uses ordinary task output folders.
-- Local commits are allowed; opening PRs and merging changes need Matt's decision.
+- Coordinators may commit and push reviewed work to a repository's existing remote
+  (Matt 2026-12-21). Workers commit locally and do not push. Opening PRs, merging
+  and force-pushes need Matt's decision.
 - Deliver finished focused/deep research reports through the active delivery
   contract by default after synthesis and validation; honor explicit opt-outs.
   Do not ask again. Claim email delivery only with verified receipt.
