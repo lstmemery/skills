@@ -26,6 +26,8 @@ Use **co-location** to keep a concept's definition, rules, and caveats together.
 
 Start from the outcome and let the agent choose a sufficient route. Require ordering where dependencies, authorization, isolation, or an intermediate check demand it. Add delegation or parallel perspectives when they resolve independent substantial work or a meaningful uncertainty; preserve established review and isolation requirements.
 
+When proposing a durable stop or approval rule, identify its source, scope and the failure it prevents. Keep one-run precautions in the worklog. Evaluate peer concerns against the applicable instructions and evidence. If a real constraint blocks part of the task, name the affected work and continue independent authorized steps.
+
 For consequential or fragile tool operations, document non-obvious selection rules, input constraints, effects, existing authorization requirements, retry limits, and observable recovery. Use a **tool card**—a compact interface contract—when those details need a stable home. Ordinary calls can rely on available tool schemas and runtime policy. A document describes authority; it does not grant permissions beyond the user's task and active environment.
 
 For work spanning handoffs or compaction, keep durable decisions, constraints, artifact identifiers, verification, blockers, and the next action. Use the current state record rather than reconstructing stable facts from a full transcript.

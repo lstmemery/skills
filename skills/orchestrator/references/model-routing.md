@@ -190,6 +190,35 @@ treated as tampering and ignored. Workers must not edit telemetry or claim the
 coordinator's grade. A quota retry records its signal/reset and continuation
 reason, and local-lane completion records the independent validator result.
 
+### Serving model observations
+
+Keep the requested pins and resolved effort in the original launch decision.
+A coordinator fallback is a new route with `choice: fallback`. A provider
+substitution can happen within an attempt. Preserve the same permissions,
+destinations and data boundaries. A safeguard refusal is neither a quota
+event nor permission to reroute. Record the affected check and continue
+independent authorized work.
+
+When the provider or harness identifies the serving model or reports a
+fallback, the coordinator records the observed IDs and signal in the run's
+`model-observations/<attempt_id>.json`. Use the actual job and attempt IDs.
+Keep the underlying evidence with the coordinator. For example:
+
+```json
+{"job_id":"review","attempt_id":"0123456789abcdef0123456789abcdef","source":"provider","serving_models":["observed-id"],"fallback_observed":false}
+```
+
+Use `provider` or `harness` for the source. Include only observed serving IDs,
+or an empty array if only the switch was reported. Set the boolean true only
+for an explicit provider fallback signal. A mismatch alone cannot establish
+the cause. The launcher selection and a worker's own claim cannot establish
+serving identity. Missing observations leave identity unknown. Even a
+matching observation can miss a one-turn substitution.
+
+`scripts/route-telemetry.py` reports counts for matching, differing and
+unknown serving IDs and counts the two kinds of fallback separately. These
+records inform evaluation only. They cannot authorize a launch or a grade.
+
 ## Native contracts and capability gaps
 
 `claude` is the CSV harness alias for runtime `claude-code`, Herdr kind `claude`.

@@ -487,7 +487,9 @@ Finding IDs must be unique within a review directory. Each must have a
 
 Use the directory name in place of `review` for a revision review. The only
 terminal dispositions are `fixed` and `rejected`; a rejection must include a
-reason in both records. Missing dispositions, deferred findings, and unresolved
+reason in both records. For a material rejection, cite the controlling requirement,
+captured evidence or reproducer result that justifies it. Reviewer agreement
+alone cannot waive a required check. Missing dispositions, deferred findings, and unresolved
 review findings block integration. The required `done.json` count fields depend
 on the review directory type. A full `review/` requires `standards_findings`
 and `spec_findings`, each matching its axis in the sidecar. A revision

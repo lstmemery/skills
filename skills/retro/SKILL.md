@@ -19,6 +19,8 @@ The user asked for a retrospective: identify changes to the agent environment th
    - **Coding standards** — use when review missed a mistake. A mechanical rule belongs in a deterministic check; a judgment call belongs in reviewer guidance.
    - **Steering-file bloat** — use when guidance is duplicated, unusually large, stale, or does not change behavior. Check all applicable surfaces, not only `AGENTS.md`.
    - **Tool economy** — use when calls, output, or retries were avoidably expensive.
+   - **Unnecessary restrictions** — trace a delay or new approval demand to its source. Apply the durable-rule test in [Process and authority](../writing-for-agents/SKILL.md#process-and-authority). Preserve genuine boundaries.
+   - **Task substitution** — compare the requested method, depth and coverage with the evidence of what ran. Identify silent shortcuts, omissions and their effect on the result.
    - **No-ops** — use when an instruction failed to change behavior or caused conflicting behavior.
    - **Information access** — use when needed evidence or a safe read path was unavailable.
    - **Orchestration & delegation** — use for ambiguous briefs, lost prompts, worker or watcher failures, harness/runtime choice, wasted retries, or friction in human decisions.

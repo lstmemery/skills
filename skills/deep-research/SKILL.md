@@ -63,7 +63,9 @@ reason. Keep shared definitions, date window, and comparison axes consistent.
 
 Open sources that own the claims and record rows using the shared evidence
 contract. Each slice must return support or an unresolved item for every
-requested part, plus contradictions and its stopping reason. Read artifacts
+requested part, plus contradictions and its stopping reason. Before comparing slices, check whether
+their methods, populations and depth support the comparison. Reconcile
+differences or qualify the affected findings. Read artifacts
 directly; passing their paths preserves evidence better than a prose relay.
 
 When executing a delegated slice, also read the

@@ -20,6 +20,11 @@ evidence, or a named blocker. Every worker has a recorded disposition. Pending
 human decisions remain pending; reporting a worker idle or checks green does not
 complete the user's task.
 
+For a specified method or scope, reconcile the [acceptance checks](workers.md#resolve-the-effect-contract-before-dispatch)
+with the evidence before accepting a result. A peer objection needs evaluation
+against the task and evidence. Peer agreement alone cannot change permissions
+or waive a failed check.
+
 **Return.** Give the outcome, direct artifact/review location, checks and material
 gaps, and the next decision if any. Include worker identity, harness/model when
 known, workspace, and status in a compact task card. Keep full logs and code in
@@ -109,7 +114,8 @@ For persistent coordinator replacement, read [successor.md](successor.md) before
    Retain the returned identities and observe startup before marking the task
    running. Preserve the user's focus.
 4. **Supervise.** Wait through the backend's event/wait surface, inspect an actual
-   outcome, then checkpoint the transition. For each returned worker result, run
+   outcome, then checkpoint the transition. Record [model observations](model-routing.md#serving-model-observations)
+   when the provider or harness supplies attempt-specific evidence. For each returned worker result, run
    the shared validator in [the worker contract](workers.md) with the
    expected task ID and assignment revision before accepting it. Continue
    authorized follow-ups while the user is away and queue their decisions.

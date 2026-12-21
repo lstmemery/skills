@@ -50,6 +50,9 @@ prose and the summary, with captured source evidence:
 - Contradictions retain both sources and a disposition; unresolved conflicts
   stay visible rather than being averaged or silently reconciled.
 - Every requested part has support or an explicit could-not-verify statement.
+- Compare any required method, population and depth with what actually ran.
+  Identify omissions and how they affect the conclusion. Label substitutes
+  separately. Keep the original requirement open until met or explicitly changed.
 
 Checking captured evidence is an audit. It does not require fetching the same
 complete, sufficiently current passage twice. Fetch again when evidence is

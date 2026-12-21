@@ -4,7 +4,8 @@
 Discovers managed herdr-jobs runs (state.json) for one cohort under a runs
 root and joins, per attempt: the job's provider/model/effort (state.json),
 the coordinator grade (coordinator-grades.json), the launcher telemetry
-(workers/<job>/<attempt>/telemetry.json) and any disposition.json whose
+(workers/<job>/<attempt>/telemetry.json), optional coordinator observations
+(model-observations/<attempt>.json) and any disposition.json whose
 task_id equals the job id. Model and effort are mapped to a ladder level with
 model-ladder.csv; unknown or ambiguous combinations are "unmapped".
 
@@ -189,6 +190,30 @@ def attempt_state(grade, collection_outcome, current):
     return "ungraded"
 
 
+def serving_status(state_dir, job_id, attempt_id, model):
+    """Join coordinator observations only by exact job and attempt. Never publish IDs."""
+    unknown = ("unknown", False)
+    if not re.fullmatch(r"[0-9a-f]{32}", attempt_id):
+        return unknown
+    folder = Path(state_dir) / "model-observations"
+    path = folder / f"{attempt_id}.json"
+    if folder.is_symlink() or path.is_symlink() or not path.is_file():
+        return unknown
+    record = read_json(path, limit=8192)
+    if (not isinstance(record, dict) or record.get("attempt_id") != attempt_id
+            or record.get("job_id") != job_id
+            or record.get("source") not in ("provider", "harness")
+            or type(record.get("fallback_observed")) is not bool):
+        return unknown
+    observed = record.get("serving_models")
+    if not isinstance(observed, list) or not all(isinstance(m, str) and m.strip() for m in observed):
+        return unknown
+    status = "unknown"
+    if observed and isinstance(model, str) and model:
+        status = "matches_route" if all(m == model for m in observed) else "differs_from_route"
+    return status, record["fallback_observed"]
+
+
 def collect_session(state_path, ladder):
     """Return the session's attempt records for one managed state.json."""
     state = read_json(state_path)
@@ -231,7 +256,10 @@ def collect_session(state_path, ladder):
                 if start and end and (start.tzinfo is None) == (end.tzinfo is None) and end >= start:
                     minutes = (end - start).total_seconds() / 60.0
             provider = job.get("provider") if isinstance(job.get("provider"), str) else None
+            serving, fallback = serving_status(state_dir, job_id, attempt_id, model)
             attempts.append({
+                "serving": serving, "provider_fallback_observed": fallback,
+                "coordinator_fallback": route.get("choice") == "fallback",
                 "job_id": job_id, "index": index, "attempt_id": attempt_id, "current": current,
                 "level": map_level(ladder, model, effort, recorded),
                 "provider": provider if provider and SAFE_WORD.match(provider) else "unknown",
@@ -358,6 +386,12 @@ def build_report(runs_root, cohort, ladder_path):
         "jobs": sum(s["job_count"] for s in sessions),
         "attempts": len(all_attempts),
         "attempts_with_telemetry": sum(1 for a in all_attempts if a["has_telemetry"]),
+        "serving_observations": {
+            **{key: sum(a["serving"] == key for a in all_attempts)
+               for key in ("matches_route", "differs_from_route", "unknown")},
+            "provider_fallback_observed": sum(a["provider_fallback_observed"] for a in all_attempts),
+            "coordinator_fallback": sum(a["coordinator_fallback"] for a in all_attempts),
+        },
         "graded_attempts": sum(1 for a in all_attempts if a["outcome"] in GRADES),
         "dispositions_found": len(dispositions),
         "levels": level_rows,
@@ -385,12 +419,21 @@ def fmt(value):
 def render_markdown(report):
     out = [f"# Route telemetry: cohort {report['cohort']}", "",
            "Sanitized counts only. Read-only join of herdr-jobs state.json, coordinator-grades.json, "
-           "per-attempt telemetry.json and disposition.json files.", "",
+           "per-attempt telemetry.json, serving observations and disposition.json files.", "",
            f"- cohort directories: {report['cohort_directories']}",
            f"- managed sessions: {report['managed_sessions']} (fan-out sessions: {report['fan_out_sessions']})",
            f"- jobs: {report['jobs']}; attempts: {report['attempts']}; "
            f"with telemetry: {report['attempts_with_telemetry']}; graded: {report['graded_attempts']}",
-           f"- disposition.json files found: {report['dispositions_found']}", "", "## Per ladder level", ""]
+           f"- disposition.json files found: {report['dispositions_found']}", ""]
+    obs = report["serving_observations"]
+    out += [
+        "## Serving model evidence", "",
+        f"- Observed IDs match the route on {obs['matches_route']} attempts and differ on "
+        f"{obs['differs_from_route']}. Unknown on {obs['unknown']}.",
+        f"- Provider fallbacks observed on {obs['provider_fallback_observed']} attempts. "
+        f"Coordinator fallback routes on {obs['coordinator_fallback']}. Counts may overlap.",
+        "- Missing observations cannot rule out a one-turn substitution.", "",
+        "## Per ladder level", ""]
     if report["levels"]:
         out += ["| level | attempts | accepted | rework | rejected | failed | ungraded | wall-clock min "
                 "| min per accepted | attempts per accepted |",

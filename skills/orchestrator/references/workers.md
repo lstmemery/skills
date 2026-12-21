@@ -654,6 +654,12 @@ check; a supported replacement provides separate evidence and cannot silently
 turn that failure into a pass. Do not ask a reviewer to change packaging just
 to make an accidental command spelling work.
 
+When the user specifies a method, population or depth, include it in the
+acceptance checks. Compare actual coverage with the request. Identify omissions
+and their effect on the conclusion. Record substitutes separately and keep the
+original requirement open until satisfied or explicitly changed. When only the
+outcome is specified, leave the method open.
+
 ### Compact evidence delivery
 
 Keep the result's summary to outcome, changed state, material findings, named

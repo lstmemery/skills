@@ -36,6 +36,7 @@ Field rules (schema 1; unknown fields and duplicate JSON keys are invalid):
   including acceptance tests; it may add more.
 - List `required_context` as objects with `path`, `purpose`, and optional `kind`.
 - Include at least one executable or source-auditable check in `done_checks`.
+  Include any [required method and coverage](workers.md#resolve-the-effect-contract-before-dispatch).
   Specify the evidence a reviewer can reopen or reproduce. If a prerequisite
   is missing, name it and the affected work in `unresolved`, and record the
   actual check status. Use `partial` or `blocked` when required work is outstanding.

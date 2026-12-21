@@ -143,6 +143,25 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(l5["duration_complete"])
         self.assertEqual(l1["attempts_with_duration"], 1)  # blocked job has no telemetry file
 
+    def test_provider_observations_are_distinct_from_route_choice(self):
+        base = self.runs / "2026-12-03" / "demo"
+        telemetry = tel("target", "high", 1, 2)
+        telemetry["route"]["choice"] = "fallback"
+        make_session(base, [job("a", 1, "target", "high"), job("b", 2, "target", "high"),
+                            job("c", 3, "target", "high"), job("d", 4, "target", "high")],
+                     telemetry={("a", 1): telemetry})
+        for n, name, models, observed in [(1, "a", ["target"], False), (2, "b", [CANARY], True),
+                                           (3, "c", ["other"], False), (4, "wrong", ["target"], True)]:
+            write(base / "model-observations" / f"{attempt_id(n)}.json",
+                  dict(job_id=name, attempt_id=attempt_id(n), serving_models=models,
+                       source="provider", fallback_observed=observed))
+        report = rt.build_report(str(self.runs), "2026-12-03", str(LADDER))
+        self.assertEqual(report["serving_observations"], {
+            "matches_route": 1, "differs_from_route": 2, "unknown": 1,
+            "provider_fallback_observed": 1, "coordinator_fallback": 1})
+        self.assertNotIn(CANARY, rt.render_markdown(report) + json.dumps(report))
+        self.assertEqual(self.report["serving_observations"]["unknown"], 6)
+
     def test_markdown_flags_incomplete_duration(self):
         text = rt.render_markdown(self.report)
         self.assertIn("| 30 | 30 | 2 |", text)

@@ -26,6 +26,6 @@ Use stable finding IDs and the schema-v2 confidence and evidence fields from the
 
 ## Report
 
-Present the complete Standards and Spec findings under separate headings. For integration use the exact `review.md` grammar in the [review evidence contract](../orchestrator/references/review.md#machine-readable-review-evidence), including matching IDs, summaries and the empty-axis form. Put blockers, skipped axes, file links and drift notes in the accompanying result. Preserve historical records.
+Present the complete Standards and Spec findings under separate headings. For integration use the exact `review.md` grammar in the [review evidence contract](../orchestrator/references/review.md#machine-readable-review-evidence), including matching IDs, summaries and the empty-axis form. Put blockers, skipped axes, file links and drift notes in the accompanying result. Preserve historical records. Surface material disagreements and any failed required check in the summary. Verify the evidence for each material rejection against the captured requirement or reproducer.
 
 Return the capture ID. Run capture `check` before describing a checkout as reviewed. If it drifted, report findings for the captured version and require a new capture and review for the current version.
