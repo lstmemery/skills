@@ -143,7 +143,7 @@ this skill change does not mutate the live agents checkout:
 
 - `/home/deadhand/agents/memory/astra-needs-permission.md`
 - `/home/deadhand/agents/memory/effort-cap-xhigh.md`
-- `/home/deadhand/agents/memory/codex-quota-90-gate.md`
+- `/home/deadhand/agents/memory/codex-quota-gate.md`
 - Their corresponding entries in `/home/deadhand/agents/memory/MEMORY.md`.
 - The Astra and effort bullets in this skill's [PREFERENCES.md](../PREFERENCES.md),
   already reduced here to one line pointing at this file; check that the
