@@ -16,9 +16,9 @@ The source and packaged copies drifted before 2026-10-25. The
 compares them when `/home/deadhand/Documents/model-ladder.csv` is available,
 and reports a unified diff on drift; it skips when that optional local copy is
 absent (such as in CI).
-OpenCode Go remains outside the primary/fallback CSV. On 2026-11-12 Matt
-approved a [temporary opt-in Pi lane](pi-go-lane.md) using levels 1–6. Its
-policy tuples never become an automatic fallback.
+OpenCode Go is outside the primary/fallback CSV and has no active route. The
+subscription was cancelled on 2026-12-06 and its
+[opt-in Pi lane](pi-go-lane.md) was retired on 2026-12-07.
 
 ## Choose the best-fit starting level
 
@@ -105,9 +105,8 @@ independently useful work that fits the budget.
 Explicit user requests can select any level immediately and remain fixed.
 
 The user's approximate 2× cost increase per level is an ordering heuristic.
-Do not derive dollar prices, token budgets, or quota sizes from it. Codex and Claude remain the ordinary subscription pools; the temporary
-Pi lane uses the separate OpenCode Go pool. Preserve observed remaining capacity
-in each pool.
+Do not derive dollar prices, token budgets, or quota sizes from it. Codex and Claude are the
+subscription pools. Preserve observed remaining capacity in each pool.
 
 ## Calibration by model and harness
 

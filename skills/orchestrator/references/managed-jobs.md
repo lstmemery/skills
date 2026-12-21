@@ -627,7 +627,7 @@ as `repo_root`, including when called from a linked worktree. Status and release
 resolve legacy temporary roots through the worktree's verified Git common directory;
 list reports broken neighbours as issue rows while healthy leases remain usable.
 A managed writer preflight confirms the
-current Treehouse lease ID and holder, then verifies that the canonical cwd is a
+current lease ID and holder, then verifies that the canonical cwd is a
 registered linked worktree of the recorded repository and that `HEAD` still
 matches `base_commit`. It does this before the first pane is created and while
 resuming that writer's prelaunch phases. Add and resume skip the base check for
@@ -637,10 +637,10 @@ checks the explicit writer intent, record shape, and cwd pairing offline; it
 does not claim that the live lease is valid. Every writer record is verified
 before the first pane is created.
 
-Treehouse allocation can reserve a slot before later verification fails. If the
-allocator exits unsuccessfully after `get`, reconcile `treehouse status --json`
-before another allocation attempt. The helper never retries and emits a record
-only after allocation and verification succeed.
+If verification fails after the worktree is created, the helper tries to remove
+it and names the path when it cannot. Inspect that path before another allocation
+attempt. The helper never retries and emits a record only after allocation and
+verification succeed.
 
 Ordinary runtime/model/effort defaults come from the configured CSV ladder, as described in [model routing](model-routing.md). A legacy policy without the ladder still requires a settled ordinary runtime or explicit request override. The override instruction leads the worker prompt as the current user instruction. A runtime override on an `ordinary` job selects that Herdr-agent runtime. On a `deep_research` job it may only restate the policy runtime; naming a different one is refused (`decision_needed`) rather than converting the job out of its isolation route. When the user explicitly names another runtime for deep-research work, re-issue it as `task_kind: ordinary`. Exact unavailable runtimes/models produce an actionable failure, without substitution. Exact models are checked against discovery and pinned. Exact jail model selection is unsupported until its separate catalog is verified; omit the model for the jail runtime default. For admission, an explicit `provider` override wins; otherwise the provider comes from the resolved model ID prefix or the runtime ID. The model key is the resolved model ID, or `default` when no model was requested.
 

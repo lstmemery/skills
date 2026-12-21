@@ -17,7 +17,7 @@ A bad ref blocks capture. If a secret rule refuses capture, follow CAPTURE.md an
 
 ## Review
 
-With a spec, run both axes in separate parallel reviewer contexts. Give each its captured authorities and the shared capture ID. If the user confirms no spec, perform Standards inline.
+Use one reviewer for both axes, inline or as a single worker. Complete Standards and Spec in turn with their captured authorities and the shared capture ID, and report them separately. Use separate reviewers only when the user asks. If the user confirms no spec, perform Standards only.
 
 - **Standards** uses [STANDARDS.md](STANDARDS.md), even when no repository standards exist. Identify the changed location, rule and concrete consequence. Label a smell without a consequence SUGGESTION. For Python apply the installed Python review skill and use tool results for rules the tools cover.
 - **Spec** quotes the requirement and identifies the changed location and consequence for missing, partial, incorrect or unrequested behavior.

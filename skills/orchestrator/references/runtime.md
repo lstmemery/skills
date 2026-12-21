@@ -75,21 +75,18 @@ authorized live actions; tests use temporary files.
 
 ## Prepare the location
 
-For repository changes, prefer Treehouse. Inspect installed `treehouse get --help`,
-`treehouse status --help`, and `treehouse return --help` before relying on flags.
-Use the checked allocator for repository writers; do not pass raw Treehouse output
-straight to Git or a launcher:
+For repository changes, allocate a local Git worktree lease with the checked
+helper:
 
 ```sh
 python3 scripts/lease-worktree.py acquire --repo <expected-repository> \
   --lease-holder <run-task-id> --expected-base <full-commit-id>
 ```
 
-The helper calls `treehouse get --lease --lease-holder <run-task-id> --json`,
-rejects failed, empty, or unrecognized results before any Git command, confirms
-the active lease through `treehouse status --json`, then checks the canonical
-path, linked-worktree registration, repository identity, and base commit without
-changing branches. Include its complete JSON output as the job's
+The helper creates a detached linked worktree with `git worktree add`, writes a
+lease marker, then checks the canonical path, linked-worktree registration,
+repository identity, and base commit. It does not use Treehouse. Include its
+complete JSON output as the job's
 `repository_worktree` record, set `writes_repository: true`, and set `cwd` to
 that record's `path`. Every other job must explicitly set
 `writes_repository: false`; manifests that omit writer intent are rejected.
@@ -97,13 +94,13 @@ Supply `--expected-base` whenever the assignment pins a base; otherwise the
 helper records the worktree's current `HEAD`.
 
 The managed launcher repeats the lease, repository, linked-worktree, and base
-checks before creating a pane for a repository writer. If allocation reports an
-error after Treehouse may have reserved a slot, inspect `treehouse status --json`
-and reconcile that lease before retrying; do not launch from an unverified path.
+checks before creating a pane for a repository writer. If allocation reports that
+a created worktree may remain, inspect that path before retrying; do not launch
+from an unverified path. Older Treehouse lease IDs are still verified through
+`treehouse status --json`; do not allocate new ones.
 Lease ownership persists through worker exit and human review.
 
-For locally allocated Git worktree leases, inspect active leases without changing
-them:
+Inspect active leases without changing them:
 
 ```sh
 python3 scripts/lease-worktree.py list

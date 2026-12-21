@@ -596,7 +596,7 @@ Discover available plugin/pane commands through current Herdr help. Prefer an
 explicit target or standalone viewer process in an explicitly created pane.
 An action that acts on the UI-focused workspace is unsuitable for unattended
 placement unless the installed contract provides a safe explicit target. Do not
-assume a Treehouse allocation fires a Herdr worktree-created plugin event.
+assume a worktree allocation fires a Herdr worktree-created plugin event.
 
 If reviewr cannot run, expose the saved patch and files through a usable local
 viewer/pager and report the missing preferred surface. Preserve the candidate

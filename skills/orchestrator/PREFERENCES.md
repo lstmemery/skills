@@ -12,8 +12,8 @@ Current explicit user instructions take precedence.
   policy update backed by a task-class comparison. For ordinary workers, choose
   the suitable starting level of the cost-conscious CSV ladder and escalate on
   demonstrated failure; [model routing](references/model-routing.md) owns mechanics.
-  The temporary [Pi / OpenCode Go lane](references/pi-go-lane.md) is opt-in, uses
-  its own level-1–6 mapping, and is never an automatic fallback.
+  OpenCode Go is retired (cancelled 2026-12-06); never route to it. The
+  [retired lane record](references/pi-go-lane.md) only documents saved requests.
 - Follow the executable [admission gates](references/admission-gates.md) for Astra approval, frontier effort caps, Codex quota, and dated exceptions.
 - "Work to exhaustion" means stop at 10% left in either Codex window, not 0: at the gate the coordinator also stops its own turns (no new rounds or polling), lets running workers finish, records state and wraps up. Run Codex coordinators and overnight drains on `gpt-6.2-sol` at `xhigh`, never the interactive host-Astra default, which stays for hand-started sessions (Matt 2026-12-06, 2026-12-12). Verify the effective model and effort before launch with the host's coordinator identity resolver (the local orchestration authority names it); worker admission is separate.
 - "Luna agents" or "luna workers" means Codex `gpt-6-luna` at max effort,
@@ -28,8 +28,8 @@ Current explicit user instructions take precedence.
   docs; never relative or `~`-elided paths (Matt 2026-10-24).
 - Use a new Herdr pane and workspace for each worker, preserve user focus, and
   relabel on cleanup.
-- Use isolated worktrees even for small repository fixes; prefer standalone
-  Treehouse. An explicitly approved existing checkout may use
+- Use isolated worktrees even for small repository fixes, allocated with
+  `scripts/lease-worktree.py`. An explicitly approved existing checkout may use
   `repository_checkout` as described in [managed jobs](references/managed-jobs.md).
   Other work uses ordinary task output folders.
 - Local commits are allowed; opening PRs and merging changes need Matt's decision.
