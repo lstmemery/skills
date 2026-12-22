@@ -121,7 +121,7 @@ class DailyArchive:
         for name in ("runner-common.sh", "route_config.py"):
             shutil.copy2(AGENTS_ROOT / "skills-local/daily-brief-common" / name, common_dir / name)
         write_json(self.skill / "runtime-config.json", self.fixture["config"])
-        for name in ("codex", "orchestrator", "date"):
+        for name in ("codex", "orchestrator", "date", "quota-axi"):
             shutil.copy2(FIXTURES / "daily-process.py", self.bin / name)
             (self.bin / name).chmod(0o755)
         for name in ("email-brief.sh", "notify-brief.sh"):

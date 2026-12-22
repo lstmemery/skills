@@ -1,4 +1,5 @@
 """Golden markers are read and written by the real HN and ML entry points."""
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -63,9 +64,20 @@ class DailyCompatibilityTests(unittest.TestCase):
                 resumed = archive.run()
                 self.assertEqual(resumed.returncode, 0, resumed.stderr)
                 self.assertEqual([call[:2] for call in archive.calls()], [
-                    ["codex", "exec"], ["orchestrator", "launch"],
+                    ["quota-axi", "--provider"], ["codex", "exec"],
+                    ["quota-axi", "--provider"], ["orchestrator", "launch"],
                     ["orchestrator", "read"], ["orchestrator", "read"],
                 ])
+                # One gate before each new Codex attempt, none on resume.
+                self.assertEqual([call for call in archive.calls() if call[0] == "quota-axi"], [
+                    ["quota-axi", "--provider", "codex", "--json", "--no-credential-refresh"],
+                ] * 2)
+                # Observe mode proceeds even on a bad reading, so check the verdict.
+                self.assertEqual(
+                    [json.loads(line.removeprefix("codex-quota: "))["verdict"]
+                     for line in result.stderr.splitlines() if line.startswith("codex-quota: ")],
+                    ["proceed", "proceed"],
+                )
 
     def test_ml_receipt_fast_path_uses_the_shared_message_id_marker(self):
         delivery = golden("delivery")
