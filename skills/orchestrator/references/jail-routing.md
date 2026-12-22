@@ -4,9 +4,8 @@ Read before dispatching research or shopping workers. Personal model choices
 remain in [preferences](../PREFERENCES.md); this file describes launch mechanics.
 
 `jail-agent` is the canonical fish entry point. The live function currently
-defaults to the `codex` harness; pass `--harness codex` for Codex or `--claude`
-for Claude. `omp-train` remains a forwarding alias for one release cycle or
-30 days, whichever is longer, and passes its arguments unchanged.
+defaults to the `codex` harness; pass `--claude` for Claude. The `omp-train`
+alias is gone; use `jail-agent`.
 Shopping workers that need Claude use `jail-agent --claude -p "…"` (the
 jail's managed Claude settings pin the model and effort). Jailed Claude,
 Fable included, defaults to **high** effort (Matt 2026-11-20; was xhigh); until
