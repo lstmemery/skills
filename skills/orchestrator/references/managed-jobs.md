@@ -497,7 +497,7 @@ native argument:
 | `codex` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `-c model_reasoning_effort=<value>` |
 | `pi` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `--thinking <value>` |
 | `claude-code` | `low`, `medium`, `high`, `xhigh` | `--effort <value>` |
-| `omp` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto` | `--thinking <value>` |
+| `omp` (retired; saved jobs only) | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto` | `--thinking <value>` |
 
 Every prompt names one canonical output directory in both its worker brief and
 collection contract. Workers must write the expected result, receipt, and

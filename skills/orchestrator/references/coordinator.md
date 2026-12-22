@@ -33,8 +33,8 @@ linked artifacts.
 ## Select the branch
 
 For ordinary work, read [model routing](model-routing.md) before
-assignment. Choose the best-fit starting level from the executable CSV ladder,
-or the explicitly opted-in [temporary Pi lane](pi-go-lane.md).
+assignment. Choose the best-fit starting level from the executable CSV ladder.
+The [Pi / OpenCode Go lane](pi-go-lane.md) is retired; hold new requests for it.
 Pin explicit requests, escalate only on demonstrated failure, and use only
 the same-level configured fallback with concrete availability/quota evidence.
 Keep research and shopping jail defaults outside the ladder.

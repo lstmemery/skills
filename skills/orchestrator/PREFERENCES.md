@@ -20,7 +20,10 @@ Current explicit user instructions take precedence.
   pinned independently of the integer ladder through a complete explicit Codex
   tuple; Luna max is no longer a ladder primary. Never translate this request
   into Terra medium or a Claude fallback.
-  A named `omp` means that distinct harness, never `pi`.
+- OMP (oh-my-pi) retired on 2026-12-07. Hold a new explicit `omp` request and
+  report it; never send it to another harness. Saved OMP jobs keep their
+  recorded identity. `pi` is a separate harness, never an alias for `omp`, and
+  ordinary Pi stays available.
 - Deep research uses jailed Codex `gpt-6.3-astra` at xhigh (since 2026-12-12; `gpt-6.2-astra` from 2026-11-21); never substitute.
   Shopping uses jailed Claude with its managed model/effort. Read
   [jail routing](references/jail-routing.md) before either route.

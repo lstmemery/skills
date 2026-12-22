@@ -51,7 +51,10 @@ instruction. A harness/provider preference is not a model/effort override.
 The coordinator decision records the original pins separately from the resolved
 tuple. See [route decisions](route-decisions.md) for constraint completion,
 per-task evidence, actionable holds and the shared native dispatch entrypoint.
-A named `omp` stays `omp`; `pi` is never its alias.
+OMP (oh-my-pi) retired on this installation on 2026-12-07: hold a new explicit
+`omp` request and report it, never sending it to another harness. Saved `omp`
+jobs keep their recorded identity. `pi` is a separate, available harness and
+never an alias for `omp`.
 
 For an unpinned worker, choose and set `model_level` to an integer 1–8;
 omission selects level 1 unless an older policy explicitly sets an ordinary
@@ -127,7 +130,7 @@ registry, context packet, retries, checks, latency, and cost.
 | Claude Code + Sonnet 5.5 | Complete subagent prompt, allowlist, max-turn bound, and acceptance checks | Start medium/high for routine implementation or exploration; promote to Opus for unresolved ambiguity or long-horizon synthesis. |
 | Claude Code + Opus 5.5 worker | Hard diagnosis or independent review with deterministic oracle | Start high; test xhigh only when a specific unresolved check justifies the added effort. |
 | Jailed Codex + gpt-6.3-astra xhigh | Required-context manifest with exact quotes, source roles, and an external evaluator | Xhigh is suitable for deep evidence chains; use a cheaper extractor before synthesis when that reduces cost without weakening evidence. |
-| omp / oh-my-pi | Validate installed task-agent metadata, effort mapping, structured output, and isolation policy | Use cheap roles for literal slices and slower roles for inference only after the configured ceiling and retry behavior are verified. |
+| omp / oh-my-pi (retired on this installation; saved jobs only) | Validate installed task-agent metadata, effort mapping, structured output, and isolation policy | Use cheap roles for literal slices and slower roles for inference only after the configured ceiling and retry behavior are verified. |
 
 Worker mode stays explicit in every brief and never selects a ladder level.
 Use ambiguity, cross-file impact, and conflicting evidence to select the
@@ -270,8 +273,8 @@ jail model discovery remains outside the managed adapter. Shopping keeps
 the jailed Claude host pane-command route; use [jail routing](jail-routing.md)
 for the current effort. The Codex-only managed helper still refuses it. A named non-jail harness requires
 an explicit ordinary assignment as documented in preferences. No host access
-from inside a jail is introduced. `jail-agent` keeps the existing defaults and
-`omp` harness identity.
+from inside a jail is introduced. `jail-agent` defaults to the `codex` harness;
+saved OMP jobs keep their recorded `omp` harness identity.
 
 Policies without `model_ladder` retain their schema-v1 runtime selection
 contract. Existing explicit manifests and saved runs remain pinned; resume
