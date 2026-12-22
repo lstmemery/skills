@@ -454,7 +454,8 @@ Then prepare a request JSON containing
 `schema_version`, unique `job_id` and `attempt_id`, the assigned worktree
 `cwd`, the attempt-specific `exit_path`, and an argv array beginning with
 `jail-agent --harness codex exec --skip-git-repo-check` (or the supported
-`codex-jail-agent`/`omp-train` alias). Optionally add `task_file` (the prompt
+`codex-jail-agent` alias; the runner still accepts the old `omp-train` name,
+for saved jobs only, never new requests). Optionally add `task_file` (the prompt
 file; copied into the scratch root and any occurrence of its path in the final
 argument is rewritten to `/work/<name>`) and `scratch_root` (default
 `jail-scratch-<attempt_id>` beside `exit_path`; must be outside
