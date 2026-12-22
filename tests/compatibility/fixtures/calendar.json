@@ -165,13 +165,14 @@
         {
           "uid": "date@example.invalid",
           "summary": "Date workshop",
-          "start": "2025-03-04T00:00:00+00:00",
-          "end": "2025-03-05T00:00:00+00:00",
+          "start": "2025-03-04",
+          "end": "2025-03-05",
           "location": "",
           "description": "",
           "rrule": "",
           "etag": null,
-          "href": null
+          "href": null,
+          "all_day": true
         }
       ],
       "grid": {
@@ -192,7 +193,7 @@
             "matt": "away",
             "evening": "away",
             "evidence": [
-              "Date workshop (2025-03-03T16:00:00 → 2025-03-04T16:00:00)"
+              "Date workshop (2025-03-04T00:00:00 → 2025-03-05T00:00:00)"
             ]
           },
           {
