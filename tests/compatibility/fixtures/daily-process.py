@@ -12,6 +12,11 @@ if name == "date":
     raise SystemExit(0)
 with Path(os.environ["COMPAT_CALLS"]).open("a", encoding="utf-8") as stream:
     stream.write(json.dumps([name, *sys.argv[1:]]) + "\n")
+if name == "quota-axi":
+    # A fresh reading well above the scheduled-run floor, so every attempt proceeds.
+    print(json.dumps({"providers": [{"provider": "codex", "state": {"status": "fresh", "stale": False},
+                                     "windows": [{"percentRemaining": 90}]}]}))
+    raise SystemExit(0)
 if name == "codex" and os.environ["COMPAT_PRIMARY"] != "success":
     print("HTTP 401 Unauthorized" if os.environ["COMPAT_PRIMARY"] == "auth"
           else "connection timed out", file=sys.stderr)
