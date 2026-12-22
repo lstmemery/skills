@@ -52,8 +52,19 @@ Never run `cat wg0.conf` or `wg showconf`. When reading a config file, remove
 key lines in the same command before any other parsing:
 
 ```sh
-sed '/^[[:space:]]*\(PrivateKey\|PresharedKey\)[[:space:]]*=/d' wg0.conf | <other parsing>
+LC_ALL=C sed -E '/(^|[^[:alnum:]])p\s*r\s*(i\s*v\s*a\s*t\s*e|e\s*s\s*h\s*a\s*r\s*e\s*d)\s*k\s*e\s*y\s*=/Id' wg0.conf | <other parsing>
 ```
+
+`wg` removes ASCII whitespace and matches key names in any case. The filter
+uses GNU sed's `\s` and `I` with `LC_ALL=C` so whitespace, case folding, and
+assignment boundaries behave consistently across host locales. It allows
+whitespace inside the key name and before `=` while preserving the boundary
+before the key. A key assignment can start the line or follow any byte other
+than an ASCII letter or digit. This deliberately deletes the whole line even
+when the assignment is disabled or appears inside a comment, such as
+`# old PrivateKey = …`, `; PrivateKey = …`, or a trailing
+`# was PresharedKey = …` comment. Every other line passes through unchanged,
+including assignment-free comments and bare key values (#1263).
 
 ## Config, environment, and secret inventories
 
