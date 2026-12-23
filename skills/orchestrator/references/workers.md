@@ -114,8 +114,15 @@ side is right.
   those steps yourself. A script named without a verb after another file name
   ("Merge x.py, ./deploy.sh"), also in backticks, is read as a list of files:
   write "Run" before a script that you want to run.
-  Running a script with `--help` still runs it. A list after a
-  lead-in such as "Run these scripts in order:" is read as commands, and so is
+  Running a script with `--help` still runs it. In `done_checks` only, a script
+  whose file name has the whole word `test`, `tests`, `check` or `lint`
+  (`run-tests.sh`, `test_x.py`, `runTests2.sh`, not `latest-deploy.sh` or
+  `tests/deploy.sh`) needs no steps, unless another script or a service action
+  without steps is on the same line, also as an argument (a path such as
+  `/srv/bin/deploy`, without `./` or a suffix, is not recognised there
+  or after words such as "followed by"). Such a script can still
+  do something else, so list its steps when you know that it has side effects.
+  A list after a lead-in such as "Run these scripts in order:" is read as commands, and so is
   any fence when the lead-in's last clause asks to run it ("Execute this on
   pve:"). Put commands shown only as examples in `text` fences with no
   "Run ...:" lead-in, or introduce a list or fence of forbidden commands with

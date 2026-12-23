@@ -110,6 +110,19 @@ SCRIPT_SUFFIXES = frozenset((".sh", ".bash", ".zsh", ".fish", ".py", ".pl", ".rb
 DATA_SUFFIXES = frozenset((".md", ".txt", ".json", ".jsonl", ".toml", ".yaml", ".yml", ".csv", ".tsv", ".html",
                            ".css", ".pdf", ".png", ".svg", ".log", ".ini", ".cfg", ".conf", ".diff", ".patch",
                            ".tex", ".lock"))
+# A script in done_checks needs no inspected steps when its file name has one of these
+# as a whole word. Words end at a separator, a digit or a capital ("runTests2.sh").
+CHECK_WORDS = frozenset(("test", "tests", "check", "lint"))
+FILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
+FILE_NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+QUOTED_WORD = re.compile(r"([`'\"])(\S+?)\1")
+# Where a command can start inside another command's arguments or after prose
+# ("run-tests.sh, then bash deploy"). A dot at the start of a command sources a file,
+# and "and /srv/app is unchanged" only describes a path.
+ARGUMENT_COMMAND = re.compile(r"[`'\"\\]|\s[-\u2013\u2014]{1,2}(?=\s)"
+                              r"|(?:(?<=[^\s;&|(])(?<![\s(=][`'\"])[.,:]|(?<!\S)(?:and|or|then|after|before))(?=\s)"
+                              r"(?!\s+\S+\s+(?:is|are|was|were|has|have|stays?|remains?)\b)"
+                              r"|(?<!\S)(?=(?:\S*/)?(?:systemctl|service)\s)")
 # Executables invoked by path from these directories are system binaries, not scripts.
 SYSTEM_BIN_DIRS = ("/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/")
 SHELL_FENCES = frozenset(("", "bash", "sh", "shell", "zsh", "fish", "console"))
@@ -1533,6 +1546,30 @@ def _covered(action, target, units, scripts, sections):
     return any(_names(section, token) for token in tokens for section in sections)
 
 
+def _is_check_script(target):
+    name = target.rstrip(".,:").rpartition("/")[2]
+    return FILE_NAME.fullmatch(name) is not None and any(
+        word.lower() in CHECK_WORDS for word in FILE_NAME_WORD.findall(name))
+
+
+def _exempts_checks(line, covered):
+    """Whether everything on a line that could need steps is a check script or covered.
+
+    The scripts of a line are not all reported ("Run run-tests.sh and deploy.sh"
+    reports the first), and arguments are not read as commands. So a check script
+    is exempt only when nothing else on its line lacks steps.
+    """
+    for word in re.split(r"[\s`'\"\\=;&|()<>{},*\[\]\u201c\u201d]+", line):
+        word = word.rstrip(".,:")
+        if ((word.startswith(("./", "../")) or word.lower().endswith(tuple(SCRIPT_SUFFIXES)))
+                and not _is_check_script(word) and not covered(SCRIPT_ACTION, word)):
+            return False
+    commands = ARGUMENT_COMMAND.sub(" ; ", QUOTED_WORD.sub(r" \2", line.replace("#", " ")))
+    return all(covered(action, target) or (action == SCRIPT_ACTION and (
+                   _is_check_script(target) or Path(target).suffix.lower() in DATA_SUFFIXES))
+               for action, targets in _command_actions(commands, True) for target in targets)
+
+
 def _describe(target):
     if isinstance(target, Unread):
         return str(target)
@@ -1547,15 +1584,25 @@ def _side_effect_issues(lines, declaration=None):
     units, scripts, _ = _listings(lines)
     sections, placeholders = _inspected_sections(lines)
     issues = []
+
+    def covered(action, target):
+        return _covered(action, target, units, scripts, sections)
+
     # Report brief lines in document order, then declaration fields.
     ordered = sorted(enumerate(_instruction_lines(lines, declaration)), key=lambda item: (
         (0, int(item[1][0][5:])) if item[1][0].startswith("line ") else (1, item[0])))
     for _, (location, line, shell) in ordered:
+        done_check = location.startswith("done_checks[")
+        exempt = done_check and _exempts_checks(line, covered)
         for action, targets in _line_actions(line, shell=shell):
             for target in sorted(targets, key=lambda item: (item is None, str(item))):
-                if _covered(action, target, units, scripts, sections):
+                check_script = done_check and action == SCRIPT_ACTION and _is_check_script(target)
+                if covered(action, target) or (exempt and check_script):
                     continue
                 notes = []
+                if check_script:
+                    notes.append("its name exempts it only when nothing else on the line needs steps "
+                                 "(another script or ./ path counts, also a file that is only read)")
                 listed = sorted(scripts if action == SCRIPT_ACTION else units)
                 if listed:
                     notes.append(f"the pasted unit-steps output covers only {', '.join(listed)}")

