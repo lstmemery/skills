@@ -1641,7 +1641,7 @@ class CheckScriptExemptionTest(unittest.TestCase):
                      "2test.sh", "runTests.sh", "HTTPTest.py", "LINT.sh", "test-latest.sh"):
             for path in (name, f"tools/pii-jail/{name}", f"/srv/deploy/{name}", f"../{name}", f"$REPO/{name}"):
                 self.assert_cleared(f"Run {path}", f"Run `{path} --fast`.", f"bash {path} exits 0",
-                                    f"cd /srv/app && env -u X bash {path} > /tmp/out.txt")
+                                    f"cd /srv/app && env -u X bash {path} > /srv/out.txt")
 
     def test_part_of_a_word_or_a_directory_is_refused(self):
         for path in ("latest-deploy.sh", "contest.sh", "checkout.sh", "checker.sh", "attestation.sh",
