@@ -106,6 +106,10 @@ APPLY_PREFIX = re.compile(r"^(?:apply|use|issue|perform|do)\b", re.IGNORECASE)
 SCRIPT_INSTRUCTION = re.compile(r"^(?P<phrase>(?:the|a|this)\s+(?:[\w-]+\s+)*script)\b", re.IGNORECASE)
 SCRIPT_INTERPRETER = re.compile(r"(?:ba|da|z|fi|k)?sh|python(?:[23](?:\.\d+)?)?|perl|ruby|node|source|\.")
 SCRIPT_SUFFIXES = frozenset((".sh", ".bash", ".zsh", ".fish", ".py", ".pl", ".rb", ".js", ".mjs"))
+# Files that hold text or data; naming one by a relative path in prose runs nothing.
+DATA_SUFFIXES = frozenset((".md", ".txt", ".json", ".jsonl", ".toml", ".yaml", ".yml", ".csv", ".tsv", ".html",
+                           ".css", ".pdf", ".png", ".svg", ".log", ".ini", ".cfg", ".conf", ".diff", ".patch",
+                           ".tex", ".lock"))
 # Executables invoked by path from these directories are system binaries, not scripts.
 SYSTEM_BIN_DIRS = ("/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/")
 SHELL_FENCES = frozenset(("", "bash", "sh", "shell", "zsh", "fish", "console"))
@@ -146,6 +150,19 @@ COMMAND_WRAPPERS = {
                               "--timer-property", "--path-property", "--socket-property",
                               "--service-type")),
 }
+# Programs that run a command given in their arguments and also do work of their own.
+FIND_EXEC_OPTIONS = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
+WATCH_OPTIONS_WITH_VALUES = frozenset(("-n", "--interval", "-q", "--equexit", "-s", "--shotsdir"))
+GIT_OPTIONS_WITH_VALUES = frozenset(("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path",
+                                     "--super-prefix", "--config-env", "--attr-source"))
+# Git settings whose value is a command. core.hooksPath names a directory and is not read.
+GIT_COMMAND_KEY = re.compile(
+    r"core\.(?:pager|editor|sshcommand|askpass|fsmonitor|gitproxy)|pager\..+|sequence\.editor|alias\..+"
+    r"|diff\.external|diff\..+\.(?:command|textconv)|(?:difftool|mergetool|browser|man)\..+\.cmd"
+    r"|merge\..+\.driver|filter\..+\.(?:clean|smudge|process)|credential\.(?:.+\.)?helper"
+    r"|gpg\.(?:.+\.)?program|interactive\.difffilter|trailer\..+\.(?:cmd|command)"
+    r"|remote\..+\.(?:uploadpack|receivepack)|uploadpack\.packobjectshook", re.IGNORECASE)
+GIT_REBASE_EXEC = re.compile(r"--exec(?:=(.*))?|-[ikfrvqnm]*x(.*)", re.DOTALL)
 # Wrappers whose command follows a fixed operand: lock file (flock), container
 # (pct exec VMID, lxc-attach -n NAME) or a "run" subcommand (uv, poetry, pipenv).
 FLOCK_OPTIONS_WITH_VALUES = frozenset(("-w", "--timeout", "-E", "--conflict-exit-code"))
@@ -164,11 +181,15 @@ NSENTER_OPTIONS_WITH_VALUES = frozenset(("-t", "--target", "-S", "--setuid", "-G
 CHROOT_OPTIONS_WITH_VALUES = frozenset(("--userspec", "--groups"))
 # qm guest exec VMID [--timeout N] [--synchronous 0|1] [--pass-stdin 0|1] [--] CMD.
 QM_GUEST_EXEC_OPTIONS_WITH_VALUES = frozenset(("--timeout", "--synchronous", "--pass-stdin"))
-# docker/podman compose [global opts] exec [opts] SERVICE CMD (also docker-compose/podman-compose).
+# docker/podman compose [global opts] exec|run [opts] SERVICE CMD (also docker-compose/podman-compose).
 COMPOSE_GLOBAL_OPTIONS_WITH_VALUES = frozenset(("-f", "--file", "-p", "--project-name", "--profile",
                                                 "--env-file", "--project-directory", "--ansi", "--progress",
                                                 "--parallel"))
 COMPOSE_EXEC_OPTIONS_WITH_VALUES = frozenset(("-e", "--env", "-u", "--user", "-w", "--workdir", "--index"))
+COMPOSE_RUN_OPTIONS_WITH_VALUES = frozenset((
+    "-e", "--env", "--env-from-file", "--entrypoint", "--name", "-u", "--user", "-w", "--workdir", "-v",
+    "--volume", "-p", "--publish", "-l", "--label", "--cap-add", "--cap-drop", "--pull",
+))
 # machinectl [opts] shell [opts] [USER@]NAME [PATH [ARGS...]].
 MACHINECTL_OPTIONS_WITH_VALUES = frozenset(("-M", "--machine", "-H", "--host", "--uid", "-E", "--setenv",
                                             "-p", "--property"))
@@ -277,11 +298,30 @@ SERIES_VERB = re.compile(
     r"(?:re-?start|start|stop|reload|re-?enable|enable|disable|mask|run|execute|invoke|install|uninstall"
     r"|link|unlink|edit|modify|write|touch|delete|remove|push|merge|commit|deploy)\b", re.IGNORECASE)
 OR_CONTINUATION = re.compile(r"\bor\b", re.IGNORECASE)
+# ", and" after the closing "or" of a negated list starts a new instruction
+# ("Never push, merge, or deploy, and restart X").
+COMMA_AND = re.compile(r",\s+(?:and|&)\s", re.IGNORECASE)
+# "..., and start no service" goes on forbidding; it is not that instruction.
+UNIT_NONE = re.compile(UNIT_VERBS + r"\s+no\s", re.IGNORECASE)
+# Words after bare inline code that leave it an instruction ("`./deploy.sh --apply` now.").
+TRAILING_ADVERB = re.compile(
+    r"(?:(?:\s+|,\s*)(?:right\s+(?:now|away)|once\s+more|now|first|next|last|afterwards?|again|once|twice|too"
+    r"|also|immediately|please))+", re.IGNORECASE)
+# An unquoted relative path that opens a clause, and the text after it.
+RELATIVE_PATH = re.compile(r"(\.\.?/\S*)\s*(.*)", re.DOTALL)
+# Words after a listed path that say something about it and are not its arguments.
+PATH_QUALIFIER = re.compile(r"\(|(?:for|in|of|on|against|that|which|versus|vs)\b", re.IGNORECASE)
+PATH_WORD = re.compile(r"[`'\"(\[]*(?:~|\.{1,2})?/")
+EXAMPLE_END = re.compile(r"(?:\be\.g|\bi\.e|\bsuch as|\bfor example)\.?\s*$", re.IGNORECASE)
+# A sentence opener whose comma introduces an instruction, not the next item of a list.
+SUBORDINATE = re.compile(r"(?:if|when|once|after|before|unless|until|while|as|in|inside|from|cd|go|change|switch)\b",
+                         re.IGNORECASE)
 # A clause that is a single bare verb, as in the list "do not start, stop, enable or restart X".
 BARE_VERB = re.compile(r"[A-Za-z][\w-]*")
 # The last clause of a colon lead-in that asks the worker to run what follows.
 EXECUTION_LEAD = re.compile(r"^(?:" + EXECUTION_VERB + r"|" + UNIT_VERBS + r")\b", re.IGNORECASE)
 SCRIPT_ACTION = "script execution"
+WRAPPED_ACTION = "wrapped command"
 
 
 def _markdown_line(line, *, inline=True):
@@ -611,6 +651,10 @@ class Phrase(str):
         return set(words) | ({"-".join(words)} if len(words) > 1 else set())
 
 
+class Unread(str):
+    """A command that another program runs and the brief does not show."""
+
+
 def _unit_name(argument):
     name = Path(argument).name
     if not UNIT_NAME.fullmatch(name):
@@ -778,19 +822,22 @@ def _script_path(program, arguments, explicit):
 
 
 def _command_groups(text, shell_syntax=True):
+    """Yield ``(words, piped)`` per command; ``piped`` when a pipe feeds its input."""
     punctuation = ";&|()" if shell_syntax else ";&|"
     lexer = shlex.shlex(text, posix=True, punctuation_chars=punctuation)
     lexer.whitespace_split = True
-    words = []
+    words, piped = [], False
     for word in lexer:
         if word in SHELL_SEPARATORS or (shell_syntax and set(word) <= set(punctuation)):
             if words:
-                yield words
+                yield words, piped
+            # A subshell after a pipe ("| (sh)") still reads the pipe.
+            piped = word in ("|", "|&", "|(") or (piped and not words and word == "(")
             words = []
         else:
             words.append(word)
     if words:
-        yield words
+        yield words, piped
 
 
 def _skip_options(words, with_values):
@@ -812,7 +859,7 @@ def _unwrap(words):
     ``-c`` string of su, runuser or flock, or ``env -S``) that is checked as a
     command line of its own. ``pct exec VMID``, ``qm guest exec VMID``,
     ``lxc-attach [-n] NAME``, ``docker``/``podman exec CONTAINER``,
-    ``docker compose exec SERVICE``, ``machinectl shell NAME``, ``nsenter``,
+    ``docker compose exec|run SERVICE``, ``machinectl shell NAME``, ``nsenter``,
     ``chroot ROOT``,
     ``runuser -u USER``, ``flock FILE`` and ``uv``/``poetry``/``pipenv run`` are
     stripped like the option-only wrappers.
@@ -856,9 +903,12 @@ def _unwrap(words):
               or name in ("docker-compose", "podman-compose")):
             rest = _skip_options(words[2 if words[1:2] == ["compose"] else 1:],
                                  COMPOSE_GLOBAL_OPTIONS_WITH_VALUES)
-            if rest[:1] != ["exec"]:
+            if rest[:1] == ["run"]:
+                words = _compose_run_command(rest[1:])
+            elif rest[:1] == ["exec"]:
+                words = _skip_options(rest[1:], COMPOSE_EXEC_OPTIONS_WITH_VALUES)[1:]
+            else:
                 return [], None
-            words = _skip_options(rest[1:], COMPOSE_EXEC_OPTIONS_WITH_VALUES)[1:]
         elif name in ("docker", "podman"):
             if words[1:2] != ["exec"]:
                 return [], None
@@ -899,6 +949,23 @@ def _unwrap(words):
     return words, None
 
 
+def _compose_run_command(arguments):
+    """The words ``compose run [opts] SERVICE CMD`` runs, after any ``--entrypoint``."""
+    command = _skip_options(arguments, COMPOSE_RUN_OPTIONS_WITH_VALUES)
+    options = arguments[:len(arguments) - len(command)]
+    entrypoint = []
+    for index, word in enumerate(options):
+        if word == "--entrypoint":
+            entrypoint = options[index + 1:index + 2]
+        elif word.startswith("--entrypoint="):
+            entrypoint = [word.partition("=")[2]]
+    try:
+        entrypoint = shlex.split(" ".join(entrypoint))
+    except ValueError:
+        pass
+    return entrypoint + command[1:]
+
+
 def _command_option(arguments):
     """The STRING of ``-c STRING``/``--command=STRING`` (su, runuser, flock), else None."""
     for index, word in enumerate(arguments):
@@ -927,12 +994,106 @@ def _shell_payload(arguments):
     return None
 
 
-def _command_actions(text, explicit, shell_syntax=True, depth=0):
+def _reads_commands_from_input(arguments):
+    """Whether a shell with these arguments runs what is piped into it."""
+    if _shell_payload(arguments) is not None:
+        return False
+    words = iter(arguments)
+    for word in words:
+        if word in ("-n", "--noexec", "--version", "--help"):
+            return False
+        if word in SHELL_OPTIONS_WITH_VALUES:
+            next(words, None)
+        elif word in ("-", "/dev/stdin") or re.fullmatch(r"-[A-Za-z]*s[A-Za-z]*", word):
+            return True
+        elif not word.startswith(("-", "+")):
+            # An output redirection is not a script operand ("| sh > log").
+            return bool(re.match(r"\d*>", word))
+    return True
+
+
+def _embedded_commands(words):
+    """Yield ``(command, label)`` for each command a program takes in its arguments.
+
+    These programs do work of their own, so ``_unwrap`` cannot replace them by
+    the command they run: ``find -exec``, ``git -c KEY=COMMAND``, ``git rebase
+    --exec``, ``git bisect run``, ``git submodule foreach``, ``watch`` and ``eval``.
+    """
+    name, arguments = Path(words[0]).name, words[1:]
+    if name == "eval":
+        yield " ".join(arguments), "passed to eval"
+    elif name == "watch":
+        yield " ".join(_skip_options(arguments, WATCH_OPTIONS_WITH_VALUES)), "passed to watch"
+    elif name == "find" or words[0].startswith("-"):
+        # The lexer reads "\;" and "\)" as separators, so the rest of a find command
+        # arrives as a group of its own that starts with an option.
+        for index, word in enumerate(words):
+            if word in FIND_EXEC_OPTIONS:
+                end = index + 1
+                while end < len(words) and words[end] not in (";", "+") and words[end] not in FIND_EXEC_OPTIONS:
+                    end += 1
+                yield shlex.join(words[index + 1:end]), f"passed to find {word}"
+    elif name == "git":
+        yield from _git_commands(arguments)
+
+
+def _git_commands(arguments):
+    while arguments and arguments[0].startswith("-"):
+        option, inline, value = arguments[0].partition("=")
+        if option in GIT_OPTIONS_WITH_VALUES and not inline:
+            value = arguments[1] if len(arguments) > 1 else ""
+        key, _, command = value.partition("=")
+        if option in ("-c", "--config-env") and GIT_COMMAND_KEY.fullmatch(key):
+            label = f"set by git {option} {key}"
+            if option == "--config-env":
+                command = f"${command}"  # the name of an environment variable
+            elif command.startswith("!"):
+                command = command[1:]
+            elif key.lower().startswith("alias."):
+                command = f"git {command}"
+            elif key.lower().startswith("credential.") and "/" not in command:
+                command = ""  # a helper name such as "store"
+            yield command, label
+        arguments = arguments[2 if option in GIT_OPTIONS_WITH_VALUES and not inline else 1:]
+    if arguments[:1] == ["rebase"]:
+        for index, word in enumerate(arguments):
+            if match := GIT_REBASE_EXEC.fullmatch(word):
+                # The command is attached to the option or is the next word.
+                command = match[1] or match[2] or " ".join(arguments[index + 1:index + 2])
+                yield command, "passed to git rebase --exec"
+    elif arguments[:2] == ["bisect", "run"]:
+        yield shlex.join(arguments[2:]), "passed to git bisect run"
+    elif arguments[:1] == ["submodule"] and "foreach" in arguments:
+        yield (" ".join(_skip_options(arguments[arguments.index("foreach") + 1:], ())),
+               "passed to git submodule foreach")
+
+
+def _embedded_actions(command, label, depth):
+    """Actions of one embedded command; a command that cannot be read is itself an action."""
+    unread = WRAPPED_ACTION, {Unread(f"a command {label} that the brief does not show")}
+    try:
+        groups = list(_command_groups(command))
+    except ValueError:
+        yield unread
+        return
+    if depth >= MAX_COMMAND_DEPTH:
+        if groups:
+            yield unread
+        return
+    for words, _ in groups:
+        program = (_unwrap(words)[0] or [""])[0]
+        if program == "{}" or (program.startswith(("$", "`")) and "/" not in program):
+            yield unread
+            break
+    yield from _command_actions(command, True, True, depth + 1)
+
+
+def _command_actions(text, explicit, shell_syntax=True, depth=0, piped_input=False):
     """Yield ``(action, targets)`` for each command in a shell command line.
 
     ``explicit`` is True for an instruction ('Run ...') or a shell fence, and
     "code" for a bare inline-code item, which names a script only when it has
-    arguments or a ./ path.
+    arguments or a ./ path. ``piped_input`` is True when a pipe feeds the line.
     """
     if depth > MAX_COMMAND_DEPTH:
         return
@@ -941,15 +1102,32 @@ def _command_actions(text, explicit, shell_syntax=True, depth=0):
     except ValueError:
         # An unclosed shell quote does not describe a complete invocation.
         return
-    for words in groups:
+    # In unquoted prose "*.py|sh" is a choice and a table row has cells; only a spaced
+    # pipe whose last command is the shell is a pipeline.
+    pipeline = explicit or (re.search(r"\s\|&?\s", text) and not text.strip().startswith("|")
+                            and not text.strip().endswith("|"))
+    for index, (words, piped) in enumerate(groups):
+        piped = piped or (piped_input and index == 0)
         words, payload = _unwrap(words)
         if payload is not None:
-            yield from _command_actions(payload, True, True, depth + 1)
+            yield from _command_actions(payload, True, True, depth + 1, piped)
             continue
         if not words:
             continue
         program, *arguments = words
         name = Path(program).name
+        if piped and name in SHELL_NAMES and _reads_commands_from_input(arguments):
+            if pipeline and (explicit or index == len(groups) - 1):
+                yield WRAPPED_ACTION, {Unread(f"a command piped into {name} that the brief does not show")}
+            continue
+        for command, label in _embedded_commands(words):
+            # "Watch" and "eval" are also words of prose; without backticks or an
+            # option they count only when a unit action follows.
+            loose = (explicit is False and name in ("watch", "eval")
+                     and not (arguments and arguments[0].startswith("-")))
+            for action in _embedded_actions(command, label, depth):
+                if not loose or action[0] not in (SCRIPT_ACTION, WRAPPED_ACTION):
+                    yield action
         if name == "systemctl":
             if units := _systemctl_units(arguments):
                 yield "systemctl action", units
@@ -1052,8 +1230,9 @@ def _clause_actions(clause, kind, previous):
     if previous == "unit" and UNIT_OPERAND.fullmatch(plain):
         return "unit", [("systemd unit action", {plain.rstrip(".")})]
     if code := INLINE_CODE.match(text):
-        if text[code.end():].strip(" .") or not (
-                kind == "sentence" or previous in ("run", "apply", "reference")):
+        after = text[code.end():].rstrip(" .")
+        if (after and not TRAILING_ADVERB.fullmatch(after)) or not (
+                kind in ("sentence", "reset") or previous in ("run", "apply", "reference")):
             return previous or "neutral", []
         actions = list(_command_actions(code[2], True if previous in ("run", "apply") else "code"))
         if previous == "apply":
@@ -1070,6 +1249,53 @@ def _clause_actions(clause, kind, previous):
     return ("descriptive" if DESCRIPTIVE.search(text) else "neutral"), actions
 
 
+def _named_paths(clauses):
+    """Map the index of each clause that only names an unquoted ``./x`` or ``../x`` it opens with.
+
+    The path is a name when it is a directory or a text or data file, when a verb
+    such as "is" says something about it, or when it is an example: the value is
+    True. It is also a name as an item in a list of paths, unless the clause before
+    it ran something: the value is False. An option or a shell operator after the
+    path always makes it a command, and so do arguments after a listed path
+    ("Update x.yaml and ./deploy production").
+    """
+    opened = [_markdown_line(INSTRUCTION_PREFIX.sub("", clause.strip(), count=1)) for _, clause, _ in clauses]
+    paths = [RELATIVE_PATH.match(text) for text in opened]
+    # "./x is ...", or "./x and ../y are ...": the sentence is about the paths.
+    described = [False] * (len(clauses) + 1)
+    for index in range(len(clauses) - 1, -1, -1):
+        if match := paths[index]:
+            tail = match[2].strip(" .")
+            described[index] = (bool(DESCRIPTIVE.match(tail)) if tail else
+                                clauses[index + 1:index + 2] != [] and clauses[index + 1][0] in ("comma", "cont")
+                                and described[index + 1])
+    names, first = {}, 0
+    for index, match in enumerate(paths):
+        kind = clauses[index][0]
+        if kind in ("sentence", "reset"):
+            first = index
+        if not match or re.search(r"[;&|]|(?:^|\s)-", match[2]):
+            continue
+        path, rest = match[1].rstrip(".,:;)\"'") or match[1], match[2].strip(" .")
+        suffix = Path(path).suffix.lower()
+        if (match[1].rstrip(",:;)").endswith("/") or suffix in DATA_SUFFIXES or described[index]
+                or (index and EXAMPLE_END.search(opened[index - 1]))):
+            names[index] = True
+            continue
+        if index == first or kind not in ("comma", "cont") or SUBORDINATE.match(opened[first]) or (
+                rest and not PATH_QUALIFIER.match(rest)):
+            continue
+        before = (opened[index - 1].split() or [""])[-1].strip("`,:;)")
+        following = clauses[index + 1][0] if index + 1 < len(clauses) else ""
+        # "Compare a/x.sh and ./x.sh" lists two files; "Test /srv/app and ./deploy.sh" may not.
+        if (Path(before).suffix.lower() in DATA_SUFFIXES | SCRIPT_SUFFIXES
+                or (suffix not in SCRIPT_SUFFIXES
+                    and (PATH_WORD.match(before)
+                         or (not rest and following in ("comma", "cont") and PATH_WORD.match(opened[index + 1]))))):
+            names[index] = False
+    return names
+
+
 def _clause_states(line, lead=None):
     """Yield ``(clause, state, actions)`` for each clause of a prose line.
 
@@ -1078,15 +1304,23 @@ def _clause_states(line, lead=None):
     """
     clauses = list(_prose_clauses(line))
     previous, pending, negated_tail, negated_head, series = lead, None, "", "", False
+    closed, ran, names = False, lead is not None, _named_paths(clauses)
     for index, (kind, clause, boundary) in enumerate(clauses):
         plain = _markdown_line(INSTRUCTION_PREFIX.sub("", clause.strip(), count=1)).strip(" .")
         if index and kind in ("sentence", "reset"):
-            previous = None
-        elif kind == "cont" and previous in ("negated", "descriptive"):
+            if kind == "reset" and (previous == "descriptive" or (
+                    previous == "negated" and not re.match(r"[;.]|.*\bbut\b", boundary, re.IGNORECASE))):
+                # "It will run `a`, then `b --x`" and "Never run `a`, then `b --x`" still
+                # describe or forbid the bare code after "then"; a verb there is read as usual.
+                kind = "fresh"
+            previous, ran = None, False
+        elif (kind == "cont" and previous in ("negated", "descriptive")
+              and not (closed and previous == "negated" and COMMA_AND.match(boundary)
+                       and not UNIT_NONE.match(plain))):
             if OR_CONTINUATION.search(boundary):
                 # A negated series ends at its closing "or" clause ("Never push, merge,
                 # or deploy, restart X instead" still asks for the restart).
-                series = False
+                series, closed = False, True
             yield clause, previous, []
             continue
         elif (kind == "comma" and previous == "negated"
@@ -1105,7 +1339,19 @@ def _clause_states(line, lead=None):
             previous = "unit"
             yield clause, previous, [("systemd unit action", {Phrase(f"the {pending} and {plain}")})]
             continue
+        closed = False
+        if names.get(index, False) or (index in names and not ran):
+            # A path between commas ends a negation, as any other item does ("Do not edit
+            # x.py, ./a.md, and restart X" asks for the restart).
+            if DESCRIPTIVE.search(clause):
+                previous = "descriptive"
+            elif previous in (None, "negated", "descriptive"):
+                previous = "neutral"
+            yield clause, previous, []
+            continue
         previous, actions = _clause_actions(clause, "fresh" if kind == "comma" else kind, previous)
+        # "Run make, ./deploy and ./migrate": "make" needs no listing, but the paths still run.
+        ran = ran or bool(actions) or previous in ("run", "apply", "unit")
         negated_tail = negated_head = plain if previous == "negated" else ""
         series = (previous == "negated" and bool(STRICT_NEGATION.match(plain))
                   and _negated_series(clauses[index + 1:]))
@@ -1194,19 +1440,27 @@ def _lead_regions(lines):
     return regions
 
 
-def _logical_lines(block):
+def _logical_lines(block, *, shell=False):
+    """Join lines continued by a backslash and, in shell text, by a closing pipe."""
     pending = ""
     previous = 0
     for number, line in block:
-        if not pending or number != previous + 1:
-            start, pending = number, ""
+        if pending and number != previous + 1:
+            yield start, pending
+            pending = ""
+        if not pending:
+            start = number
         text = pending + line.strip()
         if text.endswith("\\"):
             pending = text[:-1] + " "
+        elif shell and text.endswith("|") and not text.startswith("|") and "#" not in text:
+            pending = text + " "
         else:
             yield start, text
             pending = ""
         previous = number
+    if pending:
+        yield start, pending
 
 
 def _generated_result_contract(lines):
@@ -1239,7 +1493,7 @@ def _instruction_lines(lines, declaration):
     shell_lines = {number for body in lines.shell_fences for number, _ in body}
     fenced = [(number, line) for number, line in lines.other_fenced
               if number in shell_lines or number in regions]
-    for number, line in _logical_lines(fenced):
+    for number, line in _logical_lines(fenced, shell=True):
         if number not in skipped:
             yield f"line {number}", line, True
     if declaration is not None:
@@ -1262,7 +1516,7 @@ def _stem(name):
 
 def _covered(action, target, units, scripts, sections):
     listed = scripts if action == SCRIPT_ACTION else units
-    if target is None:
+    if target is None or isinstance(target, Unread):
         return bool(sections)
     if isinstance(target, Phrase):
         words = target.words()
@@ -1280,6 +1534,8 @@ def _covered(action, target, units, scripts, sections):
 
 
 def _describe(target):
+    if isinstance(target, Unread):
+        return str(target)
     if target is None:
         return "a target the brief does not name (a shell variable or piped input)"
     if isinstance(target, Phrase):
@@ -1308,7 +1564,10 @@ def _side_effect_issues(lines, declaration=None):
                 if placeholders:
                     notes.append("the 'steps inspected:' section at line "
                                  f"{', '.join(map(str, placeholders))} lists no steps")
-                if target is None or isinstance(target, Phrase):
+                if isinstance(target, Unread):
+                    notes.append("write the command out and list its steps, or add a 'steps inspected:' "
+                                 "section that says what it runs")
+                elif target is None or isinstance(target, Phrase):
                     notes.append("name the target and paste its unit-steps output, or add a "
                                  "'steps inspected:' section that names it")
                 else:
