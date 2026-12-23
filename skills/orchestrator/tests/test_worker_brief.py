@@ -1578,6 +1578,7 @@ class InspectedStepsEmbeddedCommandTest(InspectedStepsAssertions, unittest.TestC
         for body, target in (("Update config.yaml and ./deploy production.\n", "./deploy"),
                              ("Fix main.py and ./deploy.sh prod now.\n", "./deploy.sh"),
                              ("Copy a.json and ./deploy.sh data.json.\n", "./deploy.sh"),
+                             ("Update config.yaml and ./deploy.sh with sudo.\n", "./deploy.sh"),
                              ("./migrate or roll back.\n", "./migrate")):
             with self.subTest(body=body):
                 self.assert_refused(body, target)
@@ -1590,6 +1591,8 @@ class InspectedStepsEmbeddedCommandTest(InspectedStepsAssertions, unittest.TestC
 
     def test_closed_negated_list_then_no_service_is_admitted(self):
         self.assert_admitted("Do not push or merge, and start no service.\n")
+        self.assert_refused("Start no service, only restart backup.service.\n", "'no service'")
+        self.assert_refused("Start no service but backup.service.\n", "'no service'")
 
     def test_long_lines_are_read_in_linear_time(self):
         for body in ("./a, " * 4000, "x.py, ./a.py, " * 1500, "```sh\nfind . " + "-exec a " * 4000 + "\n```"):

@@ -109,10 +109,11 @@ side is right.
   command out and list its steps, or say what it runs in a `steps inspected:`
   section. The check does not read `docker run`, `core.hooksPath`, commands in
   environment variables such as `GIT_PAGER`, `bash -c "$cmd"`, `sh -c "$(...)"`,
-  `xargs sh -c`, `parallel`, or a pipe into `python3`, `ssh` or a shell inside
-  a group, so list those steps yourself. A script named without a verb after
-  another file name ("Merge x.py, ./deploy.sh") is read as a list of files:
-  write "Run" or use backticks for a script that you want to run.
+  `xargs sh -c '{}'`, `parallel`, or a pipe into `python3`, a bare `ssh HOST`
+  or a group whose first command is not the shell (`| (cd /x && sh)`), so list
+  those steps yourself. A script named without a verb after another file name
+  ("Merge x.py, ./deploy.sh"), also in backticks, is read as a list of files:
+  write "Run" before a script that you want to run.
   Running a script with `--help` still runs it. A list after a
   lead-in such as "Run these scripts in order:" is read as commands, and so is
   any fence when the lead-in's last clause asks to run it ("Execute this on

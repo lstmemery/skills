@@ -301,6 +301,8 @@ OR_CONTINUATION = re.compile(r"\bor\b", re.IGNORECASE)
 # ", and" after the closing "or" of a negated list starts a new instruction
 # ("Never push, merge, or deploy, and restart X").
 COMMA_AND = re.compile(r",\s+(?:and|&)\s", re.IGNORECASE)
+# "..., and start no service" goes on forbidding; it is not that instruction.
+UNIT_NONE = re.compile(UNIT_VERBS + r"\s+no\s", re.IGNORECASE)
 # Words after bare inline code that leave it an instruction ("`./deploy.sh --apply` now.").
 TRAILING_ADVERB = re.compile(
     r"(?:(?:\s+|,\s*)(?:right\s+(?:now|away)|once\s+more|now|first|next|last|afterwards?|again|once|twice|too"
@@ -308,7 +310,7 @@ TRAILING_ADVERB = re.compile(
 # An unquoted relative path that opens a clause, and the text after it.
 RELATIVE_PATH = re.compile(r"(\.\.?/\S*)\s*(.*)", re.DOTALL)
 # Words after a listed path that say something about it and are not its arguments.
-PATH_QUALIFIER = re.compile(r"\(|(?:for|in|with|to|of|on|by|from|as|against|that|which|versus|vs)\b", re.IGNORECASE)
+PATH_QUALIFIER = re.compile(r"\(|(?:for|in|of|on|against|that|which|versus|vs)\b", re.IGNORECASE)
 PATH_WORD = re.compile(r"[`'\"(\[]*(?:~|\.{1,2})?/")
 EXAMPLE_END = re.compile(r"(?:\be\.g|\bi\.e|\bsuch as|\bfor example)\.?\s*$", re.IGNORECASE)
 # A sentence opener whose comma introduces an instruction, not the next item of a list.
@@ -1223,9 +1225,7 @@ def _clause_actions(clause, kind, previous):
     if unit := UNIT_INSTRUCTION.match(_markdown_line(text)):
         phrase = unit["phrase"]
         # "Start a timer for 10 minutes" names no unit; "start the timer" may.
-        # "Start no service" starts nothing.
-        if unit["unit"] or not (re.match(r"no\s", phrase, re.IGNORECASE)
-                                or (re.match(r"a\s", phrase, re.IGNORECASE) and not Phrase(phrase).words())):
+        if unit["unit"] or not (re.match(r"a\s", phrase, re.IGNORECASE) and not Phrase(phrase).words()):
             return "unit", [("systemd unit action", {unit["unit"] or Phrase(" ".join(phrase.split()))})]
     if previous == "unit" and UNIT_OPERAND.fullmatch(plain):
         return "unit", [("systemd unit action", {plain.rstrip(".")})]
@@ -1315,7 +1315,8 @@ def _clause_states(line, lead=None):
                 kind = "fresh"
             previous, ran = None, False
         elif (kind == "cont" and previous in ("negated", "descriptive")
-              and not (closed and previous == "negated" and COMMA_AND.match(boundary))):
+              and not (closed and previous == "negated" and COMMA_AND.match(boundary)
+                       and not UNIT_NONE.match(plain))):
             if OR_CONTINUATION.search(boundary):
                 # A negated series ends at its closing "or" clause ("Never push, merge,
                 # or deploy, restart X instead" still asks for the restart).
