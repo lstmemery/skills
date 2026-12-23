@@ -116,8 +116,11 @@ CHECK_WORDS = frozenset(("test", "tests", "check", "lint"))
 FILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 FILE_NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 QUOTED_WORD = re.compile(r"([`'\"])(\S+?)\1")
-# Where a command can start inside another command's arguments.
-ARGUMENT_COMMAND = re.compile(r"[`'\"\\]|\s--(?=\s)|(?<!\S)(?=(?:\S*/)?(?:systemctl|service)\s)")
+# Where a command can start inside another command's arguments or after prose
+# ("run-tests.sh, then bash deploy").
+ARGUMENT_COMMAND = re.compile(r"[`'\"\\]|\s[-\u2013\u2014]{1,2}(?=\s)|[.,:](?=\s)"
+                              r"|(?<!\S)(?:and|or|then|after|before)(?=\s)"
+                              r"|(?<!\S)(?=(?:\S*/)?(?:systemctl|service)\s)")
 # Executables invoked by path from these directories are system binaries, not scripts.
 SYSTEM_BIN_DIRS = ("/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/")
 SHELL_FENCES = frozenset(("", "bash", "sh", "shell", "zsh", "fish", "console"))
@@ -1554,7 +1557,7 @@ def _exempts_checks(line, covered):
     reports the first), and arguments are not read as commands. So a check script
     is exempt only when nothing else on its line lacks steps.
     """
-    for word in re.split(r"[\s`'\"\\=;&|()<>{},]+", line):
+    for word in re.split(r"[\s`'\"\\=;&|()<>{},*\[\]\u201c\u201d]+", line):
         word = word.rstrip(".,:")
         if ((word.startswith(("./", "../")) or word.lower().endswith(tuple(SCRIPT_SUFFIXES)))
                 and not _is_check_script(word) and not covered(SCRIPT_ACTION, word)):
@@ -1596,7 +1599,8 @@ def _side_effect_issues(lines, declaration=None):
                     continue
                 notes = []
                 if check_script:
-                    notes.append("its name exempts it only when nothing else on the line needs steps")
+                    notes.append("its name exempts it only when nothing else on the line needs steps "
+                                 "(another script or ./ path counts, also a file that is only read)")
                 listed = sorted(scripts if action == SCRIPT_ACTION else units)
                 if listed:
                     notes.append(f"the pasted unit-steps output covers only {', '.join(listed)}")

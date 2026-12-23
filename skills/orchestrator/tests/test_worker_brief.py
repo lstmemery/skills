@@ -1656,6 +1656,7 @@ class CheckScriptExemptionTest(unittest.TestCase):
         self.assert_cleared(
             "Run in the worktree: python3 -I a/test-x.py; bash b/run-tests.sh; test-y.sh (after reading it)",
             "bash run-tests.sh passes (see logs/run.txt); evidence in `logs/checks.txt`",
+            "bash run-tests.sh passes; `/tmp/out.txt` is written",
             "python3 tools/memory-lint.py ; python3 -m unittest tests.test_a ; git diff --check a b",
             "Run ./run-tests.sh -k 'not slow' and record the output",
             "Run run-tests.sh, then confirm that `systemctl status app.service` is unchanged")
@@ -1682,7 +1683,12 @@ class CheckScriptExemptionTest(unittest.TestCase):
         # The check reports only the first script of these lines, so that one stays refused.
         self.assert_refused("run-tests.sh", "Run run-tests.sh and deploy.sh", "Run run-tests.sh, then deploy.sh.",
                             "Run `run-tests.sh` before `deploy.sh`", "bash run-tests.sh && deploy.sh",
-                            "bash run-tests.sh && /srv/bin/deploy", "Run `run-tests.sh` with `/srv/bin/deploy now`")
+                            "bash run-tests.sh && /srv/bin/deploy", "Run `run-tests.sh` with `/srv/bin/deploy now`",
+                            "Run run-tests.sh, then /srv/bin/deploy --now", "Run run-tests.sh and bash deploy",
+                            "Run run-tests.sh. sudo /srv/bin/deploy", "Run `run-tests.sh` after `/srv/bin/deploy`",
+                            "Run run-tests.sh and **deploy.sh**", "bash run-tests.sh passes, then ~/bin/deploy",
+                            'Run run-tests.sh, then eval "$cmd"', "Run run-tests.sh # && /srv/bin/deploy",
+                            "Run run-tests.sh; 'bash' deploy")
 
     def test_a_command_in_the_arguments_is_refused(self):
         for arguments in ("deploy.sh", "./deploy", "--hook=./deploy.sh", "--exec deploy.sh --now", "-- ./deploy",
