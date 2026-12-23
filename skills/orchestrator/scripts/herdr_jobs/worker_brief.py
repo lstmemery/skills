@@ -1350,7 +1350,8 @@ def _clause_states(line, lead=None):
             yield clause, previous, []
             continue
         previous, actions = _clause_actions(clause, "fresh" if kind == "comma" else kind, previous)
-        ran = bool(actions)
+        # "Run make, ./deploy and ./migrate": "make" needs no listing, but the paths still run.
+        ran = ran or bool(actions) or previous in ("run", "apply", "unit")
         negated_tail = negated_head = plain if previous == "negated" else ""
         series = (previous == "negated" and bool(STRICT_NEGATION.match(plain))
                   and _negated_series(clauses[index + 1:]))

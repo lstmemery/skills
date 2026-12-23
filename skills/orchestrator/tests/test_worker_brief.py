@@ -1590,6 +1590,14 @@ class InspectedStepsEmbeddedCommandTest(InspectedStepsAssertions, unittest.TestC
         self.assert_admitted("Do not edit app.py, ./config.yaml, and report the diff.\n")
         self.assert_admitted("./x is old and will restart backup.service.\n")
 
+    def test_paths_after_a_run_clause_without_a_script_still_run(self):
+        for body, target in (("Run make, ./deploy and ./migrate.\n", "./deploy"),
+                             ("Run `make`, ./bin/deploy, and ./bin/migrate.\n", "./bin/migrate"),
+                             ("Run these in order: make, ./deploy, ./migrate.\n", "./deploy"),
+                             ("Run the tests in tests/test_a.py and ./deploy.sh.\n", "./deploy.sh")):
+            with self.subTest(body=body):
+                self.assert_refused(body, target)
+
     def test_shell_text_that_ends_with_a_pipe_is_still_read(self):
         self.assert_refused("```\n| step | command |\n| 1 | systemctl restart backup.service |\n```\n",
                             "backup.service")
