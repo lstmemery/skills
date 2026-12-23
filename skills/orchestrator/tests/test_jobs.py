@@ -1856,6 +1856,205 @@ class JobsTest(unittest.TestCase):
                 else:
                     store.release(job["admission_lease_id"], reconciliation_evidence="Offline fixture cleanup.")
 
+    PI_LIMIT_PANE = (PACKAGE / "tests/fixtures/herdr/pi-go-usage-limit.txt").read_text()
+
+    def pi_job_with_unproven_prompt(self, age=121):
+        """A Pi job whose prompt was sent but never proven, `age` seconds ago."""
+        self.write_jobs(1, runtime="pi", provider="codex", model="gpt-6-luna", effort="low")
+        self.configure(jobs={"job0": "ambiguous"})
+        code, result = self.call()
+        self.assertEqual((code, result["jobs"][0]["issue_code"]), (6, "effect_delivery_unproven"), result)
+        return self.age_pending_effect(age)
+
+    def age_pending_effect(self, age, action="prompt"):
+        state = self.state()
+        job = state["jobs"][0]
+        started = datetime.now(timezone.utc) - timedelta(seconds=age)
+        job["pending_effect"] = {"action": action, "started_at": started.isoformat()}
+        (self.run / "state.json").write_bytes(encoded(state) + b"\n")
+        return job
+
+    def cancel_job0(self, *extra, reason="Provider quota ended this worker."):
+        kwargs = {name: True for name in extra}
+        return self.call("finish", coordinator_disposition_override="job0=cancelled",
+                         coordinator_override_reason=reason, **kwargs)
+
+    def assert_closed_once(self, reason="Provider quota ended this worker."):
+        """The job is cancelled and its slot is free; another finish changes nothing."""
+        store = AdmissionStore(self.admission_dir)
+        job = self.state()["jobs"][0]
+        self.assertEqual((job["worker_disposition"], job["settled"], job["workspace_closed"],
+                          job["pending_effect"]), ("cancelled", True, True, None))
+        self.assertIn(reason, next(item["evidence"] for item in job["history"]
+                                   if item["action"] == "coordinator_cancelled"))
+        self.assertEqual(store.status()["leases"], [])
+        store.acquire("codex", "other-model", "other-lease", cap=4, run_id="offline-other-run",
+                      bypass_admission=True)
+        leases = store.status()["leases"]
+        effects = [event for event in self.events() if event["action"] != "observe"]
+
+        self.assertTrue(self.call("finish")[1]["finish_complete"])
+        self.call("resume")
+
+        self.assertEqual(self.state()["jobs"][0], job)
+        self.assertEqual(store.status()["leases"], leases)
+        self.assertEqual([event for event in self.events() if event["action"] != "observe"], effects)
+        self.assertEqual(sum(event["action"] == "workspace_close" for event in effects), 1)
+        return job
+
+    def test_recognized_pi_limit_lets_finish_close_an_unproven_prompt(self):
+        for state in ("idle", "done", "exited"):
+            for deferred in ((), ("defer_quota_recovery",)):
+                with self.subTest(state=state, deferred=bool(deferred)):
+                    self.run = self.root / f"limit-{state}-{len(deferred)}"
+                    self.admission_dir = self.root / f"admission-{state}-{len(deferred)}"
+                    isolate_admission_state(self, self.admission_dir)
+                    # Recent on purpose: the provider error is the evidence, not the age.
+                    before = self.pi_job_with_unproven_prompt(age=0)
+                    prompts = sum(event["action"] == "prompt" for event in self.events())
+                    observation = {"state": state, "identity_verified": True}
+                    if state == "exited":
+                        observation["exit_code"] = 1
+                    self.configure(observation=observation, pane_output=self.PI_LIMIT_PANE)
+
+                    code, result = self.cancel_job0(*deferred)
+
+                    self.assertEqual((code, result["finish_complete"]), (10, True), result)
+                    self.assertEqual(sum(event["action"] == "prompt" for event in self.events()), prompts)
+                    job = self.assert_closed_once()
+                    self.assertTrue(any(item["action"] == "rate_limit_effect_reconciled"
+                                        and item["attempt_id"] == before["attempt_id"]
+                                        for item in job["history"]))
+                    self.assertFalse(any(item["action"] == "effect_abandoned" for item in job["history"]))
+                    (self.root / "closed-workspaces.json").unlink()
+                    (self.root / "events.json").unlink()
+
+    def test_pi_limit_that_outlasts_recovery_can_still_be_closed(self):
+        for name, delay in (("long", 2592000), ("persistent", 0)):
+            with self.subTest(limit=name):
+                self.run = self.root / f"limit-{name}"
+                self.admission_dir = self.root / f"admission-{name}"
+                isolate_admission_state(self, self.admission_dir)
+                self.pi_job_with_unproven_prompt()
+                pane = self.PI_LIMIT_PANE.replace('"message"', f'"retry-after":{delay},"message"')
+                self.configure(jobs={"job0": "ambiguous"}, pane_output=pane,
+                               observation={"state": "idle", "identity_verified": True})
+                self.call("resume")
+                self.call("resume")
+                job = self.state()["jobs"][0]
+                self.assertEqual(job["rate_limit_recoveries"], 1)
+                self.assertFalse(job["settled"])
+                prompts = sum(event["action"] == "prompt" for event in self.events())
+                if name == "long":
+                    self.assertEqual((prompts, job["phase"], job["admission_wait"]["reason"]),
+                                     (1, "pending", "backoff"))
+                    self.assertEqual(AdmissionStore(self.admission_dir).status()["leases"], [])
+                else:
+                    self.assertEqual((prompts, job["pending_effect"]), (2, None))
+                    self.assertIn("single bounded recovery", job["issue"])
+                    self.assertEqual(AdmissionStore(self.admission_dir).status()["active_count"], 1)
+                self.assertFalse(self.call("finish")[1]["finish_complete"])
+
+                code, result = self.cancel_job0()
+
+                self.assertEqual((code, result["finish_complete"]), (10, True), result)
+                self.assert_closed_once()
+                (self.root / "closed-workspaces.json").unlink()
+                (self.root / "events.json").unlink()
+
+    def test_cancellation_abandons_an_unproven_prompt_of_an_inactive_worker(self):
+        before = self.pi_job_with_unproven_prompt()
+        self.configure(observation={"state": "idle", "identity_verified": True},
+                       pane_output="Error: the provider returned an unfamiliar message.")
+        self.assertFalse(self.call("finish")[1]["finish_complete"])
+        self.assertEqual(self.state()["jobs"][0]["pending_effect"], before["pending_effect"])
+
+        code, result = self.cancel_job0()
+
+        self.assertEqual((code, result["finish_complete"]), (10, True), result)
+        job = self.assert_closed_once()
+        abandoned = [item for item in job["history"] if item["action"] == "effect_abandoned"]
+        self.assertEqual(len(abandoned), 1)
+        self.assertEqual({key: abandoned[0][key] for key in
+                          ("pending_action", "started_at", "attempt_id", "pane_id", "worker_state", "reason")},
+                         {"pending_action": "prompt", "started_at": before["pending_effect"]["started_at"],
+                          "attempt_id": before["attempt_id"], "pane_id": before["pane_id"],
+                          "worker_state": "idle", "reason": "Provider quota ended this worker."})
+        self.assertIn("never proven", next(item["evidence"] for item in job["history"]
+                                           if item["action"] == "coordinator_cancelled"))
+        self.assertEqual(sum(event["action"] == "prompt" for event in self.events()), 1)
+
+    def test_cancellation_refuses_an_unproven_prompt_that_may_still_run(self):
+        idle = {"state": "idle", "identity_verified": True}
+        cases = (("working", 121, {"state": "working", "identity_verified": True, "prompt_verified": False}),
+                 ("unknown", 121, {"state": "unknown", "identity_verified": True}),
+                 ("blocked", 121, {"state": "blocked", "identity_verified": True}),
+                 ("unverified", 121, {"state": "idle", "identity_verified": False}),
+                 ("just sent", 0, idle), ("window still open", 100, idle), ("clock moved back", -3600, idle))
+        self.pi_job_with_unproven_prompt()
+        store = AdmissionStore(self.admission_dir)
+        leases = store.status()["leases"]
+        self.assertEqual(len(leases), 1)
+        for name, age, observation in cases:
+            with self.subTest(name):
+                before = self.age_pending_effect(age)
+                self.configure(observation=observation)
+
+                code, result = self.cancel_job0()
+
+                self.assertFalse(result["finish_complete"], result)
+                self.assertIn("may still start" if observation is idle else "active or unverified",
+                              result["finish"]["jobs"]["job0"]["issue"])
+                job = self.state()["jobs"][0]
+                self.assertEqual(job["pending_effect"], before["pending_effect"])
+                self.assertIsNone(job["worker_disposition"])
+                self.assertEqual(store.status()["leases"], leases)
+                self.assertFalse(any(event["action"] == "workspace_close" for event in self.events()))
+
+    def test_cancellation_still_refuses_other_unresolved_effects(self):
+        self.pi_job_with_unproven_prompt()
+        store = AdmissionStore(self.admission_dir)
+        leases = store.status()["leases"]
+        # Verified idle would prove a non-Codex start, so observe that one as unknown.
+        for action in ("split", "move", "retry_setup", "start", "jail", "continue", "workspace_close"):
+            with self.subTest(action):
+                before = self.age_pending_effect(3600, action)
+                engine = Engine(self.run, None, None)
+                engine.load()
+                checkpoints = engine.coordinator_checkpoint_store
+                checkpoints.append(engine.coordinator_checkpoint_summary(), "checkpoint",
+                                   checkpoints.latest()["sequence"])
+                self.configure(observation={"state": "unknown" if action == "start" else "idle",
+                                            "identity_verified": True})
+
+                _, result = self.cancel_job0()
+
+                self.assertFalse(result["finish_complete"], result)
+                self.assertIn("unresolved external effect", result["finish"]["jobs"]["job0"]["issue"])
+                self.assertEqual(self.state()["jobs"][0]["pending_effect"], before["pending_effect"])
+                self.assertEqual(store.status()["leases"], leases)
+
+    def test_cancellation_refuses_an_unproven_prompt_after_its_workspace_closed(self):
+        before = self.pi_job_with_unproven_prompt()
+        (self.root / "closed-workspaces.json").write_text(json.dumps([before["workspace_id"]]))
+        self.configure(observation_error="Offline owned pane no longer exists.")
+
+        _, result = self.cancel_job0()
+
+        self.assertFalse(result["finish_complete"], result)
+        self.assertIn("unresolved external effect", result["finish"]["jobs"]["job0"]["issue"])
+        self.assertEqual(self.state()["jobs"][0]["pending_effect"], before["pending_effect"])
+
+    def test_interrupted_checkpoint_accepts_a_recorded_prompt_resolution(self):
+        for action in ("effect_abandoned", "rate_limit_effect_reconciled"):
+            with self.subTest(action):
+                job = {"history": [{"action": action, "pending_action": "prompt", "attempt_id": "a"}]}
+                for detail, attempt, expected in (("prompt", "a", True), ("start", "a", False), ("prompt", "b", False)):
+                    decision = {"job_id": "job0", "attempt_id": attempt, "kind": "pending_effect",
+                                "detail": f"{detail} delivery is unverified"}
+                    job["attempt_id"] = attempt
+                    self.assertIs(Engine.checkpoint_decision_is_reconciled(decision, {"job0": job}), expected)
+
     def test_cancellation_does_not_replace_a_collected_worker_result(self):
         self.prepare_worker_outcome("ready")
         code, result = self.call("finish", coordinator_disposition_override="job0=cancelled",

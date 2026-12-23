@@ -176,6 +176,18 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual(claude_status, {"retry_after_seconds": 45.0, "source": "retry-after"})
         self.assertEqual(backoff_delay(default_seconds=60, now=1000.0), (60.0, "default"))
 
+    def test_pi_status_line_without_a_colon_is_a_provider_error(self):
+        pane = (PACKAGE / "tests/fixtures/herdr/pi-go-usage-limit.txt").read_text()
+        known = {"retry_after_seconds": None, "source": None}
+
+        self.assertEqual(rate_limit_from_output(pane, runtime="pi", now=1000.0), known)
+        for width in (24, 40, 60, 80):
+            with self.subTest(width=width):
+                line = pane.strip()
+                wrapped = "\n".join(" " + line[index:index + width].ljust(width)
+                                    for index in range(0, len(line), width))
+                self.assertEqual(rate_limit_from_output(wrapped, runtime="pi", now=1000.0), known)
+
     def test_natural_reset_banners_parse_relative_and_zoned_times(self):
         relative = rate_limit_from_output(
             "You've hit your usage limit · resets in 2h 13m",
@@ -269,6 +281,11 @@ class AdmissionTest(unittest.TestCase):
             ("pi", "Please explain HTTP 429 and rate limit responses in the prompt."),
             ("codex", "The report mentions Error: 429 and says rate limit twice."),
             ("pi", 'Example from a report: Error: 429: {"code":"1302"}'),
+            ("pi", 'Example from a report: Error: 429 {"error":{"type":"GoUsageLimitError"}}'),
+            ("pi", "Error: 429 GoUsageLimitError was in the log."),
+            ("pi", 'Error: 429 was logged with {"error":{"type":"GoUsageLimitError"}}'),
+            ("pi", 'Error: 429 {"error":{"type":"GoUsageLimitError",...}}'),
+            ("pi", 'Error: 429 {"error":{"message":"The worker saw GoUsageLimitError."}}'),
             ("codex", "The report says ■ You've hit your usage limit. Try again at 8:10 PM."),
             ("codex", "› ■ You've hit your usage limit. Try again at 8:10 PM."),
         )

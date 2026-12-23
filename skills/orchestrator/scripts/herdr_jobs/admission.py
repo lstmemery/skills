@@ -219,7 +219,8 @@ def backoff_delay(retry_after=None, reset_at=None, default_seconds=60, now=None)
 
 
 def _pi_provider_error(output):
-    marker = re.search(r"(?im)^\s*Error:\s*429\s*:\s*", output)
+    # Without the colon, only a JSON body directly after the status counts.
+    marker = re.search(r"(?im)^\s*Error:\s*429(?:\s*:\s*|\s+(?=\{))", output)
     if marker is None:
         return False
     body = output[marker.end():]
@@ -227,7 +228,8 @@ def _pi_provider_error(output):
     if start < 0:
         return False
     try:
-        payload, _ = json.JSONDecoder().raw_decode(body[start:])
+        # A narrow pane wraps the body, which puts raw line breaks inside strings.
+        payload, _ = json.JSONDecoder(strict=False).raw_decode(body[start:])
     except json.JSONDecodeError:
         return False
 
@@ -238,7 +240,7 @@ def _pi_provider_error(output):
             return any(has_marker(child) for child in value.values())
         if isinstance(value, list):
             return any(has_marker(child) for child in value)
-        return isinstance(value, str) and value == "GoUsageLimitError"
+        return isinstance(value, str) and re.sub(r"\s+", "", value) == "GoUsageLimitError"
 
     return has_marker(payload)
 

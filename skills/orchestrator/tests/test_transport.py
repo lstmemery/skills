@@ -479,6 +479,16 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(observation["rate_limit"],
                          {"retry_after_seconds": 12.0, "source": "retry-after"})
 
+    def test_pi_observation_recognizes_the_go_usage_limit_pane(self):
+        self.spec.update(kind="pi", route={"mode": "agent", "runtime": "pi"})
+        self.agent.update(agent_status="idle", agent="pi")
+        self.pane_output = (HERDR_FIXTURES / "pi-go-usage-limit.txt").read_text()
+
+        observation = self.adapter.observe(self.job)
+
+        self.assertEqual((observation["state"], observation["identity_verified"]), ("idle", True))
+        self.assertEqual(observation["rate_limit"], {"retry_after_seconds": None, "source": None})
+
     def test_codex_usage_limit_pane_exposes_the_local_reset_to_the_lifecycle(self):
         self.pane_output = (HERDR_FIXTURES / "codex-usage-limit.txt").read_text()
         with patch.dict(os.environ, {"TZ": "America/Vancouver"}), patch(
