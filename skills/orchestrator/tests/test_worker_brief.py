@@ -1584,6 +1584,12 @@ class InspectedStepsEmbeddedCommandTest(InspectedStepsAssertions, unittest.TestC
                 self.assert_refused(body, target)
         self.assert_admitted("Compare ../a/x.sh and ../b/x.sh for drift.\n")
 
+    def test_named_path_does_not_extend_a_negation(self):
+        self.assert_refused("Do not edit app.py, ./config.yaml, and restart backup.service.\n", "backup.service")
+        self.assert_refused("Do not edit app.py, ./config.yaml and run ./deploy.sh.\n", "./deploy.sh")
+        self.assert_admitted("Do not edit app.py, ./config.yaml, and report the diff.\n")
+        self.assert_admitted("./x is old and will restart backup.service.\n")
+
     def test_shell_text_that_ends_with_a_pipe_is_still_read(self):
         self.assert_refused("```\n| step | command |\n| 1 | systemctl restart backup.service |\n```\n",
                             "backup.service")

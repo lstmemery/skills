@@ -1341,7 +1341,12 @@ def _clause_states(line, lead=None):
             continue
         closed = False
         if names.get(index, False) or (index in names and not ran):
-            previous = previous or "neutral"
+            # A path between commas ends a negation, as any other item does ("Do not edit
+            # x.py, ./a.md, and restart X" asks for the restart).
+            if DESCRIPTIVE.search(clause):
+                previous = "descriptive"
+            elif previous in (None, "negated", "descriptive"):
+                previous = "neutral"
             yield clause, previous, []
             continue
         previous, actions = _clause_actions(clause, "fresh" if kind == "comma" else kind, previous)
