@@ -1060,6 +1060,12 @@ class Engine:
             raise JobError("invalid_input", "local_lane prompt contains secret-like material; remove credentials or secrets before launch")
         return prompt
 
+    def prompt_may_quote_pi_error(self, job):
+        try:
+            return quotes_pi_provider_error(self.prompt(job))
+        except JobError:
+            return True  # The rules changed since launch, so the sent text is unknown: keep the slot.
+
     def effect(self, job, action):
         self.deadline.check()
         authorize = getattr(self.transport, "authorize", None)
@@ -1803,11 +1809,8 @@ class Engine:
                 return
         rate_limit = observation.get("rate_limit")
         if rate_limit is not None and job["spec"]["route"]["runtime"] == "pi":
-            # The pane also shows the assignment and the final report, and either may quote the error.
-            spec = job["spec"]
-            assignment = (spec.get("task"), spec.get("output_expectation"), spec.get("name"),
-                          (spec.get("override") or {}).get("instruction"))
-            if receipt_valid or any(quotes_pi_provider_error(part) for part in assignment if part):
+            # The pane also shows the prompt and the final report, and either may quote the error.
+            if receipt_valid or self.prompt_may_quote_pi_error(job):
                 rate_limit = None
         if rate_limit is not None:
             self.note_rate_limit(job, rate_limit)

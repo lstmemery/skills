@@ -97,6 +97,26 @@ class ReviewJobsTests(unittest.TestCase):
                               if e["job_id"] == "reviewer" and e["action"] == "split")
         self.assertLess(author_done, reviewer_start)
 
+    def test_review_of_a_task_that_quotes_the_pi_error_keeps_its_prompt(self):
+        pane = (PACKAGE / "tests/fixtures/herdr/pi-go-usage-limit.txt").read_text()
+        self.task.write_text(f"Handle this error:\n{pane.strip()}\n")
+        fixture = json.loads(self.fixture.read_text())
+        fixture["jobs"] = {"reviewer": "ambiguous"}
+        self.fixture.write_text(json.dumps(fixture))
+        override = {"runtime": "pi", "provider": "codex", "model": "gpt-6-luna", "effort": "low",
+                    "instruction": "Use Pi for this review."}
+        self.call(jobs=[self.author, {"job_id": "reviewer", "review_of": "author", "override": override}])
+        before = json.loads((self.run / "state.json").read_text())["jobs"][1]
+        self.assertEqual(before["pending_effect"]["action"], "prompt")
+        fixture.update(pane_output=pane, observation={"state": "idle", "identity_verified": True})
+        self.fixture.write_text(json.dumps(fixture))
+
+        self.call("resume")
+
+        after = json.loads((self.run / "state.json").read_text())["jobs"][1]
+        self.assertEqual((after["pending_effect"], after["attempt_id"], after["rate_limit_seen"]),
+                         (before["pending_effect"], before["attempt_id"], False))
+
     def clean_review_output(self, name="review", base=None):
         review = self.root / "fixture-output" / name
         review.mkdir(parents=True)

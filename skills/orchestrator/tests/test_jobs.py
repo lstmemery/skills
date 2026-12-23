@@ -1858,9 +1858,13 @@ class JobsTest(unittest.TestCase):
 
     PI_LIMIT_PANE = (PACKAGE / "tests/fixtures/herdr/pi-go-usage-limit.txt").read_text()
 
-    def pi_job_with_unproven_prompt(self, age=121):
+    def pi_job_with_unproven_prompt(self, age=121, **fields):
         """A Pi job whose prompt was sent but never proven, `age` seconds ago."""
         self.write_jobs(1, runtime="pi", provider="codex", model="gpt-6-luna", effort="low")
+        if fields:
+            manifest = json.loads(self.manifest.read_text())
+            manifest["jobs"][0].update(fields)
+            self.manifest.write_text(json.dumps(manifest))
         self.configure(jobs={"job0": "ambiguous"})
         code, result = self.call()
         self.assertEqual((code, result["jobs"][0]["issue_code"]), (6, "effect_delivery_unproven"), result)
@@ -1931,13 +1935,21 @@ class JobsTest(unittest.TestCase):
 
     def test_assignment_that_quotes_the_pi_error_keeps_the_slot(self):
         quote = self.PI_LIMIT_PANE.strip()
-        for name, task in (("own line", f"Explain this error:\n{quote}\n"), ("in a sentence", f"Explain {quote} briefly.\n")):
+        status, body = quote.split("429", 1)
+        purpose = {"required_context": [{"path": str(self.context_test), "kind": "test",
+                                         "purpose": f"Explain this line:\n{quote}"}]}
+        for name, task, fields in (
+                ("own line", f"Explain this error:\n{quote}\n", {}),
+                ("in a sentence", f"Explain {quote} briefly.\n", {}),
+                ("bold", f"Explain:\n**{status.strip()}** 429{body}\n", {}),
+                ("code", f"Explain:\n`{status}429` `{body.strip()}`\n", {}),
+                ("context purpose", "Explain the context.\n", purpose)):
             with self.subTest(name):
                 self.run = self.root / f"quote-{name}"
                 self.admission_dir = self.root / f"admission-quote-{name}"
                 isolate_admission_state(self, self.admission_dir)
                 self.task.write_text(task)
-                before = self.pi_job_with_unproven_prompt(age=0)
+                before = self.pi_job_with_unproven_prompt(age=0, **fields)
                 self.configure(jobs={"job0": "ambiguous"}, pane_output=self.PI_LIMIT_PANE,
                                observation={"state": "idle", "identity_verified": True})
 

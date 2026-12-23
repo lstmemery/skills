@@ -245,7 +245,8 @@ def _pi_provider_error(output, line_start=r"^\s*"):
 
 def quotes_pi_provider_error(text):
     """True when `text` holds a recognized Pi error anywhere: a pane may wrap it to the start of a line."""
-    return _pi_provider_error(text, line_start="")
+    # Pi renders the prompt as Markdown, which removes emphasis and code marks.
+    return any(_pi_provider_error(part, line_start="") for part in (text, re.sub(r"[*_`~]", "", text)))
 
 
 def _codex_rate_limit_banner(output):
