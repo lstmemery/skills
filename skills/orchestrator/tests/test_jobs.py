@@ -189,7 +189,8 @@ class JobsTest(unittest.TestCase):
         started = time.monotonic()
         code, result = self.call(wait_seconds=wait_seconds)
         # Only a call that used its whole limit may be continued; one that gave up early is a fault.
-        used_limit = time.monotonic() - started >= wait_seconds
+        # A refused launch also ends a call early, by design.
+        used_limit = time.monotonic() - started >= wait_seconds or "refusal" in result
         while not done(jobs := self.state()["jobs"]):
             seen = [(job["phase"], job["issue"], job["admission_wait"]) for job in jobs]
             self.assertTrue(used_limit, f"the first call ended before its limit: {seen}")
