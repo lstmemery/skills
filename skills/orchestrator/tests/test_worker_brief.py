@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import test_jobs
@@ -1572,6 +1573,30 @@ class InspectedStepsEmbeddedCommandTest(InspectedStepsAssertions, unittest.TestC
                              ("Compare ../a and ./deploy.sh --apply.\n", "./deploy.sh")):
             with self.subTest(body=body):
                 self.assert_refused(body, target)
+
+    def test_arguments_after_a_listed_relative_path_make_it_a_command(self):
+        for body, target in (("Update config.yaml and ./deploy production.\n", "./deploy"),
+                             ("Fix main.py and ./deploy.sh prod now.\n", "./deploy.sh"),
+                             ("Copy a.json and ./deploy.sh data.json.\n", "./deploy.sh"),
+                             ("./migrate or roll back.\n", "./migrate")):
+            with self.subTest(body=body):
+                self.assert_refused(body, target)
+        self.assert_admitted("Compare ../a/x.sh and ../b/x.sh for drift.\n")
+
+    def test_shell_text_that_ends_with_a_pipe_is_still_read(self):
+        self.assert_refused("```\n| step | command |\n| 1 | systemctl restart backup.service |\n```\n",
+                            "backup.service")
+        self.assert_refused("```sh\nsystemctl restart backup.service |\n```\n", "backup.service")
+
+    def test_closed_negated_list_then_no_service_is_admitted(self):
+        self.assert_admitted("Do not push or merge, and start no service.\n")
+
+    def test_long_lines_are_read_in_linear_time(self):
+        for body in ("./a, " * 4000, "x.py, ./a.py, " * 1500, "```sh\nfind . " + "-exec a " * 4000 + "\n```"):
+            with self.subTest(body=body[:20]):
+                start = time.perf_counter()
+                worker_brief.side_effect_issues(body + "\n")
+                self.assertLess(time.perf_counter() - start, 2)
 
 
 if __name__ == "__main__":

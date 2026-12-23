@@ -307,6 +307,8 @@ TRAILING_ADVERB = re.compile(
     r"|also|immediately|please))+", re.IGNORECASE)
 # An unquoted relative path that opens a clause, and the text after it.
 RELATIVE_PATH = re.compile(r"(\.\.?/\S*)\s*(.*)", re.DOTALL)
+# Words after a listed path that say something about it and are not its arguments.
+PATH_QUALIFIER = re.compile(r"\(|(?:for|in|with|to|of|on|by|from|as|against|that|which|versus|vs)\b", re.IGNORECASE)
 PATH_WORD = re.compile(r"[`'\"(\[]*(?:~|\.{1,2})?/")
 EXAMPLE_END = re.compile(r"(?:\be\.g|\bi\.e|\bsuch as|\bfor example)\.?\s*$", re.IGNORECASE)
 # A sentence opener whose comma introduces an instruction, not the next item of a list.
@@ -1025,9 +1027,10 @@ def _embedded_commands(words):
         # arrives as a group of its own that starts with an option.
         for index, word in enumerate(words):
             if word in FIND_EXEC_OPTIONS:
-                operands = words[index + 1:]
-                end = next((at for at, item in enumerate(operands) if item in (";", "+")), len(operands))
-                yield shlex.join(operands[:end]), f"passed to find {word}"
+                end = index + 1
+                while end < len(words) and words[end] not in (";", "+") and words[end] not in FIND_EXEC_OPTIONS:
+                    end += 1
+                yield shlex.join(words[index + 1:end]), f"passed to find {word}"
     elif name == "git":
         yield from _git_commands(arguments)
 
@@ -1220,7 +1223,9 @@ def _clause_actions(clause, kind, previous):
     if unit := UNIT_INSTRUCTION.match(_markdown_line(text)):
         phrase = unit["phrase"]
         # "Start a timer for 10 minutes" names no unit; "start the timer" may.
-        if unit["unit"] or not (re.match(r"a\s", phrase, re.IGNORECASE) and not Phrase(phrase).words()):
+        # "Start no service" starts nothing.
+        if unit["unit"] or not (re.match(r"no\s", phrase, re.IGNORECASE)
+                                or (re.match(r"a\s", phrase, re.IGNORECASE) and not Phrase(phrase).words())):
             return "unit", [("systemd unit action", {unit["unit"] or Phrase(" ".join(phrase.split()))})]
     if previous == "unit" and UNIT_OPERAND.fullmatch(plain):
         return "unit", [("systemd unit action", {plain.rstrip(".")})]
@@ -1244,50 +1249,51 @@ def _clause_actions(clause, kind, previous):
     return ("descriptive" if DESCRIPTIVE.search(text) else "neutral"), actions
 
 
-def _names_a_path(clauses, index, ran):
-    """Whether a clause that opens with an unquoted ``./x`` or ``../x`` only names it.
+def _named_paths(clauses):
+    """Map the index of each clause that only names an unquoted ``./x`` or ``../x`` it opens with.
 
-    ``ran`` tells whether the clause before it ran something. The path is a name
-    when it is a directory or a text or data file, when a verb such as "is" says
-    something about it, or when it is an item in a list of paths or an example.
-    An option or a shell operator after the path always makes it a command.
+    The path is a name when it is a directory or a text or data file, when a verb
+    such as "is" says something about it, or when it is an example: the value is
+    True. It is also a name as an item in a list of paths, unless the clause before
+    it ran something: the value is False. An option or a shell operator after the
+    path always makes it a command, and so do arguments after a listed path
+    ("Update x.yaml and ./deploy production").
     """
-    def opening(clause):
-        return _markdown_line(INSTRUCTION_PREFIX.sub("", clause.strip(), count=1))
-
-    match = RELATIVE_PATH.match(opening(clauses[index][1]))
-    if not match or re.search(r"[;&|]|(?:^|\s)-", match[2]):
-        return False
-    opened = [opening(clause) for _, clause, _ in clauses]
-    path, rest = match[1].rstrip(".,:;)\"'") or match[1], match[2].strip(" .")
-    suffix = Path(path).suffix.lower()
-    if match[1].rstrip(",:;)").endswith("/") or suffix in DATA_SUFFIXES:
-        return True
-    if index and EXAMPLE_END.search(opened[index - 1]):
-        return True
+    opened = [_markdown_line(INSTRUCTION_PREFIX.sub("", clause.strip(), count=1)) for _, clause, _ in clauses]
+    paths = [RELATIVE_PATH.match(text) for text in opened]
     # "./x is ...", or "./x and ../y are ...": the sentence is about the paths.
-    at, tail = index, rest
-    while (not tail and at + 1 < len(clauses) and clauses[at + 1][0] in ("comma", "cont")
-           and (following := RELATIVE_PATH.match(opened[at + 1]))):
-        at, tail = at + 1, following[2]
-    if DESCRIPTIVE.match(tail):
-        return True
-    if ran:
-        return False
-    first = next(at for at in range(index, -1, -1) if at == 0 or clauses[at][0] in ("sentence", "reset"))
-    joined = index > first and clauses[index][0] in ("comma", "cont") and not SUBORDINATE.match(opened[first])
-    if joined:
+    described = [False] * (len(clauses) + 1)
+    for index in range(len(clauses) - 1, -1, -1):
+        if match := paths[index]:
+            tail = match[2].strip(" .")
+            described[index] = (bool(DESCRIPTIVE.match(tail)) if tail else
+                                clauses[index + 1:index + 2] != [] and clauses[index + 1][0] in ("comma", "cont")
+                                and described[index + 1])
+    names, first = {}, 0
+    for index, match in enumerate(paths):
+        kind = clauses[index][0]
+        if kind in ("sentence", "reset"):
+            first = index
+        if not match or re.search(r"[;&|]|(?:^|\s)-", match[2]):
+            continue
+        path, rest = match[1].rstrip(".,:;)\"'") or match[1], match[2].strip(" .")
+        suffix = Path(path).suffix.lower()
+        if (match[1].rstrip(",:;)").endswith("/") or suffix in DATA_SUFFIXES or described[index]
+                or (index and EXAMPLE_END.search(opened[index - 1]))):
+            names[index] = True
+            continue
+        if index == first or kind not in ("comma", "cont") or SUBORDINATE.match(opened[first]) or (
+                rest and not PATH_QUALIFIER.match(rest)):
+            continue
         before = (opened[index - 1].split() or [""])[-1].strip("`,:;)")
-        named = Path(before).suffix.lower() in DATA_SUFFIXES | SCRIPT_SUFFIXES
+        following = clauses[index + 1][0] if index + 1 < len(clauses) else ""
         # "Compare a/x.sh and ./x.sh" lists two files; "Test /srv/app and ./deploy.sh" may not.
-        if named or (PATH_WORD.match(before) and suffix not in SCRIPT_SUFFIXES):
-            return True
-    if rest or suffix in SCRIPT_SUFFIXES or index + 1 == len(clauses):
-        return False
-    kind, _, boundary = clauses[index + 1]
-    if kind == "cont" and OR_CONTINUATION.search(boundary):
-        return True
-    return joined and kind in ("comma", "cont") and bool(PATH_WORD.match(opened[index + 1]))
+        if (Path(before).suffix.lower() in DATA_SUFFIXES | SCRIPT_SUFFIXES
+                or (suffix not in SCRIPT_SUFFIXES
+                    and (PATH_WORD.match(before)
+                         or (not rest and following in ("comma", "cont") and PATH_WORD.match(opened[index + 1]))))):
+            names[index] = False
+    return names
 
 
 def _clause_states(line, lead=None):
@@ -1298,7 +1304,7 @@ def _clause_states(line, lead=None):
     """
     clauses = list(_prose_clauses(line))
     previous, pending, negated_tail, negated_head, series = lead, None, "", "", False
-    closed, ran = False, lead is not None
+    closed, ran, names = False, lead is not None, _named_paths(clauses)
     for index, (kind, clause, boundary) in enumerate(clauses):
         plain = _markdown_line(INSTRUCTION_PREFIX.sub("", clause.strip(), count=1)).strip(" .")
         if index and kind in ("sentence", "reset"):
@@ -1333,7 +1339,7 @@ def _clause_states(line, lead=None):
             yield clause, previous, [("systemd unit action", {Phrase(f"the {pending} and {plain}")})]
             continue
         closed = False
-        if _names_a_path(clauses, index, ran):
+        if names.get(index, False) or (index in names and not ran):
             previous = previous or "neutral"
             yield clause, previous, []
             continue
@@ -1432,17 +1438,22 @@ def _logical_lines(block, *, shell=False):
     pending = ""
     previous = 0
     for number, line in block:
-        if not pending or number != previous + 1:
-            start, pending = number, ""
+        if pending and number != previous + 1:
+            yield start, pending
+            pending = ""
+        if not pending:
+            start = number
         text = pending + line.strip()
         if text.endswith("\\"):
             pending = text[:-1] + " "
-        elif shell and text.endswith("|") and "#" not in text:
+        elif shell and text.endswith("|") and not text.startswith("|") and "#" not in text:
             pending = text + " "
         else:
             yield start, text
             pending = ""
         previous = number
+    if pending:
+        yield start, pending
 
 
 def _generated_result_contract(lines):
