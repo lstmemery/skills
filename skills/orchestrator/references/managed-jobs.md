@@ -717,17 +717,21 @@ brief: a broad delete can be refused and stall finished work.
 
 `finish` removes the directory after the result is validated and the workspace
 is closed. It needs a `complete` receipt, no disposition other than `completed`,
-and no `rework` or `rejected` grade. The `scratch_created` history entry of the
+and no `rework` or `rejected` grade, and it keeps a directory that the result
+names. A grade given after `finish` comes too late, so review first if you may
+need the worker's temporary files. The `scratch_created` history entry of the
 attempt in `state.json` is the ownership record. Immediately before removal, the
 launcher opens the recorded path without following links and checks the attempt,
 job, scratch root, inode, owner and mount. It deletes links as links. In any
-doubt it leaves the directory. A refused or failed removal does not change the
+doubt it leaves the directory. A process that outlives the workspace and moves
+files out of the directory during removal can still lose them. A refused or failed removal does not change the
 result or the settlement; a later `finish` tries again.
 
 The directory of a failed, blocked, cancelled or rate-limited attempt is kept as
 evidence. JSON results list every attempt's directory under the job's
 `scratch_directories` with `path`, `status` (`in_use`, `kept` or `removed`) and
-`detail`. Nothing removes kept directories automatically. A launcher crash
+`detail`. Nothing removes kept directories automatically; the `finish` message
+names them. A launcher crash
 between creating and recording a directory can leave an empty one without a
 record; the next launch creates another.
 

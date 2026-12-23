@@ -267,6 +267,64 @@ class ScratchLaunchTest(unittest.TestCase):
         self.assertEqual((code, result["jobs"][0]["scratch_directories"][0]["status"]), (0, "removed"))
         self.assertFalse(path.exists())
 
+    def test_a_directory_that_the_result_names_is_kept(self):
+        self.pi_jobs(worker_result=True)
+        self.call()
+        path = Path(self.records()[0]["path"])
+        (path / "test.log").write_text("evidence")
+        state = self.state()
+        collected = state["jobs"][0]["collection"]["artifacts"]
+        output = Path(state["jobs"][0]["host_output"]) / "result.json"
+        result = json.loads(output.read_text())
+        result["checks"] = [{"name": "tests", "status": "passed", "evidence": str(path / "test.log")}]
+        output.write_text(json.dumps(result))
+        self.assertIn("result.json", [item["source"] for item in collected])
+        code, result = self.call("finish")
+        self.assertEqual((code, result["finish_complete"]), (0, True), result)
+        self.assertIn("result names this directory", result["jobs"][0]["scratch_directories"][0]["detail"])
+        self.assertTrue((path / "test.log").is_file())
+        self.assertIn(f"which nothing removes automatically: {path}.", result["next_action"]["message"])
+
+    def test_removal_waits_until_every_workspace_is_closed(self):
+        self.pi_jobs(2)
+        self.call()
+        host = FakeHost(self.fixture, Deadline(5))
+        engine = Engine(self.run, host, host.deadline, admission_store=AdmissionStore(self.admission_dir))
+        engine.load()
+        engine.drive(status_only=True, wait_for_active=False)
+        closed = []
+        with patch.object(scratch, "remove", side_effect=lambda *_: closed.append(
+                [job["workspace_closed"] for job in engine.state["jobs"]]) or True):
+            engine.finish()
+        self.assertEqual(closed, [[True, True]] * 2)
+
+    def test_a_partly_failed_removal_can_be_repeated(self):
+        self.pi_jobs()
+        self.call()
+        path = Path(self.records()[0]["path"])
+        (path / "a").write_text("removed first")
+        (path / "z").mkdir()
+        host = FakeHost(self.fixture, Deadline(5))
+        engine = Engine(self.run, host, host.deadline, admission_store=AdmissionStore(self.admission_dir))
+        engine.load()
+        engine.drive(status_only=True, wait_for_active=False)
+        with patch.object(scratch.os, "rmdir", side_effect=PermissionError(13, "Permission denied")):
+            self.assertTrue(engine.finish()["complete"])
+        self.assertEqual((self.records()[0]["status"], os.listdir(path)), ("kept", ["z"]))
+        code, result = self.call("finish")
+        self.assertEqual((code, result["jobs"][0]["scratch_directories"][0]["status"]), (0, "removed"))
+        self.assertFalse(path.exists())
+
+    def test_a_damaged_record_does_not_stop_finish(self):
+        self.pi_jobs()
+        self.call()
+        state = self.state()
+        next(item for item in state["jobs"][0]["history"] if item["action"] == "scratch_created")["path"] += "\0"
+        (self.run / "state.json").write_bytes(encoded(state) + b"\n")
+        code, result = self.call("finish")
+        self.assertEqual((code, result["finish_complete"]), (0, True), result)
+        self.assertEqual(result["jobs"][0]["scratch_directories"][0]["status"], "kept")
+
     def test_failed_and_cancelled_attempts_keep_their_directory(self):
         self.pi_jobs(2, worker_result=True)
         self.configure(worker_results={"job0": {"outcome": "failed", "unresolved": ["Synthetic failure"]}},
@@ -357,6 +415,31 @@ class ScratchLaunchTest(unittest.TestCase):
         self.assertEqual((code, result["batch_state"]), (0, "collected"), result)
         self.assertNotEqual(self.records()[0]["path"], first)
         self.assertIn(self.records()[0]["path"], self.prompt())
+
+    def test_a_directory_lost_before_the_launch_is_replaced(self):
+        self.pi_jobs()
+        self.call()
+        engine = Engine(self.run, None, Deadline(5), admission_store=AdmissionStore(self.admission_dir))
+        engine.load()
+        job = engine.state["jobs"][0]
+        job.update(phase="pending", pane_id=None)
+        lost = Path(engine.scratch_record(job)["path"])
+        lost.rmdir()
+        with patch.object(engine, "checkpoint"):
+            self.assertTrue(engine.prepare_scratch(job))
+        self.assertNotEqual(engine.scratch_record(job)["path"], str(lost))
+        self.assertTrue(Path(engine.scratch_record(job)["path"]).is_dir())
+
+    def test_a_saved_job_without_room_for_the_text_gets_no_directory(self):
+        self.pi_jobs()
+        self.call()
+        engine = Engine(self.run, None, Deadline(5), admission_store=AdmissionStore(self.admission_dir))
+        engine.load()
+        job = engine.state["jobs"][0]
+        job.update(phase="pending", pane_id=None, history=[])
+        with patch("herdr_jobs.engine.MAX_PROMPT_BYTES", len(engine.prompt(job).encode())):
+            self.assertTrue(engine.prepare_scratch(job))
+        self.assertIsNone(engine.scratch_record(job))
 
     def test_the_prompt_limit_counts_the_scratch_text_before_launch(self):
         self.pi_jobs()

@@ -1182,9 +1182,15 @@ class Engine:
 
     def prepare_scratch(self, job):
         """Create the attempt's scratch directory before its first launch effect."""
-        if (not never_launched(job) or not scratch.supported(job["spec"])
-                or self.scratch_record(job) is not None):
+        if not never_launched(job) or not scratch.supported(job["spec"]):
             return True
+        previous = self.scratch_record(job)
+        if previous is not None:
+            if Path(previous["path"]).is_dir():
+                return True
+            previous.update(status="removed", detail="it was missing before the launch")
+        elif self.prompt_size(job) > MAX_PROMPT_BYTES:
+            return True  # Saved before directories existed; its prompt has no room to name one.
         try:
             record = scratch.create(self.admission.state_dir, job["spec"]["job_id"], job["attempt_id"])
         except OSError as error:
@@ -1210,10 +1216,14 @@ class Engine:
             record.update(status="kept", detail="kept as evidence: the attempt did not end with an accepted result")
         else:
             try:
+                name = Path(record["path"]).name.encode()
+                if any(name in read_regular(Path(item["path"]), 16777216) for item in job["collection"]["artifacts"]
+                       if item["source"] in ("result.json", "result.md")):
+                    raise JobError("conflict", "the result names this directory; review it there")
                 found = scratch.remove(self.admission.state_dir, job["spec"]["job_id"],
                                        job["attempt_id"], record)
                 record.update(status="removed", detail=None if found else "it was already absent")
-            except (JobError, OSError, RecursionError) as error:
+            except (JobError, OSError, ValueError, RecursionError) as error:
                 record.update(status="kept", detail=f"not removed: {error}")
         self.checkpoint()
 
@@ -1567,7 +1577,7 @@ class Engine:
             text(job_id, "coordinator grade job_id", 100)
             if grade not in COORDINATOR_GRADES:
                 raise JobError("invalid_input", "coordinator grade must be accepted, rework, or rejected")
-        outcomes = {}
+        outcomes, finished = {}, []
         for job in self.state["jobs"]:
             job_id = job["spec"]["job_id"]
             worker = job["spec"].get("worker_result")
@@ -1761,7 +1771,7 @@ class Engine:
                                           if reconciled else {})})
             job["issue"] = None
             self.checkpoint()
-            self.settle_scratch(job)
+            finished.append(job)
             outcomes[job_id] = {"finished": True, "workspace_closed": True,
                                 "worker_disposition": job.get("worker_disposition"),
                                 "worker_result_validation": validation,
@@ -1777,6 +1787,9 @@ class Engine:
                     outcomes[job_id]["coordinator_override_reason"] = job["worker_disposition_override"]["reason"]
             if "repository_worktree_release" in job:
                 outcomes[job_id]["repository_worktree_release"] = job["repository_worktree_release"]
+        # Last, because a large directory can use up the call budget that closing the other workspaces needs.
+        for job in finished:
+            self.settle_scratch(job)
         return {"jobs": outcomes, "complete": all(item["finished"] for item in outcomes.values())}
 
     def ensure_snapshot(self, path, expected):

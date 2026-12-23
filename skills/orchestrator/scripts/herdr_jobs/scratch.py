@@ -26,8 +26,9 @@ def supported(spec):
 def instruction(path):
     return (f"Scratch directory: {path}\n"
             "It is new, empty and private to this attempt. You may write temporary files there in addition to "
-            "the declared paths; it is not a deliverable and nothing in it is collected. You do not need to "
-            "empty or remove it: the launcher does that after your result is validated.\n")
+            "the declared paths; it is not a deliverable and nothing in it is collected. Put every file that your "
+            "result cites in the output directory. If writing there is refused, work without it; do not ask for access. "
+            "You do not need to empty or remove it: the launcher does that after your result is validated.\n")
 
 
 def new_path(state_dir, job_id, attempt_id):
