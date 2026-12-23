@@ -6,6 +6,7 @@ import shutil
 import tarfile
 import time
 
+from herdr_jobs.admission import rate_limit_from_output
 from herdr_jobs.records import JobError, load_json, save
 from herdr_jobs.transport import (AgentNotFound, BudgetExpired, EffectUnknown, RateLimited,
                                   cli_diagnostic, cli_diagnostic_message)
@@ -188,6 +189,17 @@ class FakeHost:
         return {}
 
     def observe(self, job):
+        observation = self.observe_worker(job)
+        # The pane shows this text once the attempt's prompt was sent.
+        if "pane_output" in self.fixture and any(
+                item["action"] == "prompt" and item["attempt_id"] == job["attempt_id"] for item in self.events):
+            signal = rate_limit_from_output(self.fixture["pane_output"],
+                                            runtime=job["spec"]["route"]["runtime"])
+            if signal is not None:
+                observation = {**observation, "rate_limit": signal}
+        return observation
+
+    def observe_worker(self, job):
         self.event("observe", job)
         if self.fixture.get("agent_not_found"):
             raise AgentNotFound("unavailable_capability", "herdr agent get exited 1")

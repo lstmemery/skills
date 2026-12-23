@@ -79,7 +79,8 @@ only observes, collects, cancels verified inactive attempts, and closes resource
 `resume` and `add` still require the original launch binding. To cancel an inactive
 stale attempt without a receipt, use `finish --coordinator-disposition-override
 JOB_ID=cancelled --coordinator-override-reason "<user instruction/reason>"`.
-Unresolved effects and live or unverified workers remain blocked.
+Live or unverified workers and unresolved effects remain blocked, except an old
+unproven prompt on a verified inactive worker (see `JOB_ID=cancelled` below).
 
 If an owned worker workspace was closed externally, run `finish --run-dir
 RUN_DIR` with a positive observation budget to reconcile it, then inspect its
@@ -162,10 +163,32 @@ It also accepts an already closed workspace with a saved
 pane, and workspace. This records cancellation without querying the missing pane
 again; unresolved external effects still prevent cancellation.
 It requires no `worker_result` declaration. Active or unverified workers,
-unresolved external effects, ambiguous lease ownership, and jobs with a collected
-receipt are refused. Cancellation does not stop a worker; reconcile or stop it
-through the authorized runtime path first. Normal collected-result validation
-and completed/blocked/failed overrides are unchanged.
+other unresolved external effects, ambiguous lease ownership, and jobs with a
+collected receipt are refused.
+
+An unproven `prompt` (`effect_delivery_unproven`) can be abandoned this way. Its
+own pane must be open, the usual ownership checks must freshly verify the worker
+as idle, done, or exited, and the prompt effect must have started at least 120
+seconds ago. An idle worker may not have started a new prompt yet. A call ends
+within 60 seconds, so this leaves at least 60 more for the worker to show
+activity. This is wall-clock time, so after the machine slept or its clock changed,
+wait two more minutes and look at the pane first. An earlier `finish` is refused
+and names the start time; retry it later.
+History records `effect_abandoned` with the reason, and the prompt is never
+replayed. Pending split, move, retry-setup, start, jail, continue, and
+workspace-close effects are still refused, and so is a pending prompt whose
+workspace was closed externally.
+
+A recognized Pi provider error, `Error: 429 {JSON}` or `Error: 429: {JSON}` with
+a known marker, resolves the pending prompt without this override. `finish` then
+still needs `JOB_ID=cancelled` to close the job, because there is no receipt.
+This works while the one fresh attempt waits for its backoff, however long, and
+after that attempt also hits the limit. The error is ignored when the job's own
+assignment quotes one, or when the worker already has a valid receipt.
+
+Cancellation does not stop a worker; reconcile or stop it through the authorized
+runtime path first. Normal collected-result validation and
+completed/blocked/failed overrides are unchanged.
 
 ```sh
 python3 scripts/herdr-jobs.py finish --run-dir RUN_DIR \

@@ -1,5 +1,6 @@
 """Job transitions are checkpointed before and after each external effect."""
 
+from datetime import datetime, timezone
 from pathlib import Path
 import math
 import re
@@ -9,7 +10,8 @@ import uuid
 from .codex_model import codex_model_pin, ready_for_prompt, verified_model
 from .continuation import record_continuation_working
 from .admission_gates import LaunchRefused, QuotaProbe, launch_context
-from .admission import AdmissionStore, backoff_delay, dispatch_lease_id, normalize_model, normalize_provider
+from .admission import (AdmissionStore, backoff_delay, dispatch_lease_id, normalize_model, normalize_provider,
+                        quotes_pi_provider_error)
 from .edit_scope import declared_brief_contract
 from .records import (MAX_RECEIPT_ARTIFACTS, JobError, atomic_bytes, bounded_file, digest, encoded, fields,
                       ensure_local_lane_admitted, ensure_task_admitted, integer, load_json, now,
@@ -37,6 +39,10 @@ WORKER_DISPOSITIONS = {"completed", "blocked", "failed", "cancelled"}
 LAUNCH_ACTIONS = {"split", "move", "retry_setup", "start", "prompt", "jail"}
 # Refused by launch policy, or a refused retry that only the recovery fence defers.
 HELD_WAITS = ("policy", "assignment", "deferred")
+# One call lasts at most 60 seconds of running time, so a prompt is normally delivered or
+# dropped by then. The rest is time for an idle worker to show that it started. This is wall-clock
+# time: a suspended machine or a clock step can use it up early.
+PROMPT_START_GRACE_SECONDS = 120
 DEFERRED_RETRY = "fresh quota recovery deferred; coordinator effect reconciliation required"
 
 
@@ -427,7 +433,7 @@ class Engine:
         if decision["kind"] == "pending_effect":
             action = Engine.checkpoint_decision_identity(decision)[3]
             return Engine.history_action_matches_attempt(job, history, action, key[1]) or any(
-                entry["action"] == "rate_limit_retry"
+                entry["action"] in ("rate_limit_retry", "rate_limit_effect_reconciled", "effect_abandoned")
                 and entry.get("attempt_id") == key[1]
                 and entry.get("pending_action") == action for entry in history)
         if decision["kind"] == "provider_usage_limit":
@@ -1054,6 +1060,12 @@ class Engine:
             raise JobError("invalid_input", "local_lane prompt contains secret-like material; remove credentials or secrets before launch")
         return prompt
 
+    def prompt_may_quote_pi_error(self, job):
+        try:
+            return quotes_pi_provider_error(self.prompt(job))
+        except (JobError, LookupError, OSError, ValueError):
+            return True  # An older run or changed rules: the sent text cannot be rebuilt, so keep the slot.
+
     def effect(self, job, action):
         self.deadline.check()
         authorize = getattr(self.transport, "authorize", None)
@@ -1365,6 +1377,18 @@ class Engine:
         return {"released": True, "already_released": release["already_released"],
                 "release": release["release"]}
 
+    @staticmethod
+    def require_prompt_start_grace(pending):
+        """Refuse while an idle worker may still be about to start the prompt."""
+        try:
+            sent = datetime.fromisoformat(pending["started_at"])
+            age = (datetime.now(timezone.utc) - sent).total_seconds()
+        except (TypeError, ValueError) as error:
+            raise JobError("decision_needed", "cannot cancel: the pending prompt has no valid start time") from error
+        if age < PROMPT_START_GRACE_SECONDS:
+            raise JobError("decision_needed", "cannot cancel yet: the worker may still start the pending prompt; "
+                           f"retry finish {PROMPT_START_GRACE_SECONDS} seconds after {pending['started_at']}")
+
     def cancel_without_receipt(self, job, reason):
         """Record cancellation only after proving the attempt is inactive."""
         recorded = job.get("issue_code") == "coordinator_cancelled"
@@ -1374,7 +1398,12 @@ class Engine:
         if not recorded and job["collection"] is not None:
             raise JobError("invalid_input", "cancellation without a receipt cannot replace a collected worker result")
         pending = job["pending_effect"]
-        if pending is not None and not (recorded and pending["action"] == "workspace_close"):
+        # An unproven prompt can be abandoned, but only on the evidence of its own open worker.
+        abandoned = (pending if not recorded and pending is not None and pending["action"] == "prompt"
+                     and job["pane_id"] is not None and not job["workspace_closed"] else None)
+        if abandoned is not None:
+            self.require_prompt_start_grace(abandoned)
+        elif pending is not None and not (recorded and pending["action"] == "workspace_close"):
             raise JobError("decision_needed", "cannot cancel a job with an unresolved external effect")
         # A held retry has no worker of its own; its previous attempt's pane may remain.
         owner = owned_attempt(job)
@@ -1419,6 +1448,9 @@ class Engine:
             inactivity_evidence = f"Owned worker in pane {owner['pane_id']} is verified inactive."
         evidence = (f"Coordinator cancelled managed job {job['spec']['job_id']} attempt {job['attempt_id']}: "
                     f"{reason}. {inactivity_evidence}")
+        if abandoned is not None:
+            evidence += (f" The prompt effect started at {abandoned['started_at']} was never proven; "
+                         "the coordinator abandoned it without a replay.")
         worker = job["spec"].get("worker_result")
         if worker:
             self.record_worker_disposition(job, {
@@ -1430,6 +1462,12 @@ class Engine:
                    worker_disposition_override={"disposition": "cancelled", "reason": reason})
         if unlaunched:
             job["workspace_closed"] = True
+        if abandoned is not None:
+            job["pending_effect"] = None
+            job["history"].append({"action": "effect_abandoned", "pending_action": abandoned["action"],
+                                   "started_at": abandoned["started_at"], "attempt_id": job["attempt_id"],
+                                   "pane_id": job["pane_id"], "worker_state": observation["state"],
+                                   "reason": reason, "observed_at": now()})
         job["telemetry"]["ended_at"] = now()
         job["history"].append({"action": "coordinator_cancelled", "observed_at": now(),
                                "attempt_id": job["attempt_id"], "evidence": evidence})
@@ -1626,8 +1664,9 @@ class Engine:
                     self.checkpoint()
             release = self.admission.release(job["admission_lease_id"])
             job["admission_acquired"] = False
-            job["history"].append({"action": "finish_release", "released": release["released"],
-                                   "observed_at": now()})
+            if release["released"] or not any(item.get("action") == "finish_release" for item in job["history"]):
+                job["history"].append({"action": "finish_release", "released": release["released"],
+                                       "observed_at": now()})
             self.checkpoint()
             if not job.get("workspace_closed", False):
                 pending = job["pending_effect"]
@@ -1769,6 +1808,10 @@ class Engine:
                 job["settled"] = False
                 return
         rate_limit = observation.get("rate_limit")
+        if rate_limit is not None and job["spec"]["route"]["runtime"] == "pi":
+            # The pane also shows the prompt and the final report, and either may quote the error.
+            if receipt_valid or self.prompt_may_quote_pi_error(job):
+                rate_limit = None
         if rate_limit is not None:
             self.note_rate_limit(job, rate_limit)
             if (job["pending_effect"] and lifecycle in ("idle", "done", "exited")
