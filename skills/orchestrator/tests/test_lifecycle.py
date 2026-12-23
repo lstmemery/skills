@@ -73,7 +73,8 @@ class ReconcilePort(UnknownPort):
 
 
 class FakeAdmissionStore:
-    def __init__(self):
+    def __init__(self, state_dir=None):
+        self.state_dir = state_dir
         self.calls = []
         self.held = False
         self.admitted = True

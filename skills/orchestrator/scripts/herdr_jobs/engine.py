@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 
+from . import scratch
 from .codex_model import codex_model_pin, ready_for_prompt, verified_model
 from .continuation import record_continuation_working
 from .admission_gates import LaunchRefused, QuotaProbe, launch_context
@@ -43,6 +44,7 @@ HELD_WAITS = ("policy", "assignment", "deferred")
 # dropped by then. The rest is time for an idle worker to show that it started. This is wall-clock
 # time: a suspended machine or a clock step can use it up early.
 PROMPT_START_GRACE_SECONDS = 120
+MAX_PROMPT_BYTES = 100000
 DEFERRED_RETRY = "fresh quota recovery deferred; coordinator effect reconciliation required"
 
 
@@ -240,6 +242,9 @@ class Engine:
         previous = {"attempt_id": job["attempt_id"], "agent_name": job["agent_name"],
                     "host_output": job["host_output"], "worker_output": job["worker_output"],
                     "exit_record": job["exit_record"], "pane_id": job["pane_id"]}
+        previous_scratch = self.scratch_record(job)
+        if previous_scratch is not None:
+            previous_scratch.update(status="kept", detail="kept as evidence: the attempt was rate-limited")
         if job["pending_effect"]:
             previous["pending_action"] = job["pending_effect"]["action"]
             job["pending_effect"] = None
@@ -555,7 +560,7 @@ class Engine:
             else:
                 output = self.root / "workers" / spec["job_id"] / attempt
             job = {"spec": spec, "attempt_id": attempt, "worker_output": str(output)}
-            if len(self.prompt(job).encode()) > 100000:
+            if self.prompt_size(job) > MAX_PROMPT_BYTES:
                 raise JobError("invalid_input", f"{spec['job_id']}: managed prompt exceeds 100000 UTF-8 bytes")
         self.state = None
 
@@ -898,8 +903,16 @@ class Engine:
 
     def validate_prompts(self):
         for job in self.state["jobs"]:
-            if len(self.prompt(job).encode()) > 100000:
+            if self.prompt_size(job) > MAX_PROMPT_BYTES:
                 raise JobError("invalid_input", f"{job['spec']['job_id']}: managed prompt exceeds 100000 UTF-8 bytes")
+
+    def prompt_size(self, job):
+        """Size of the prompt at launch, when it also names the scratch directory."""
+        size = len(self.prompt(job).encode())
+        if never_launched(job) and scratch.supported(job["spec"]) and self.scratch_record(job) is None:
+            size += len(scratch.instruction(scratch.new_path(
+                self.admission.state_dir, job["spec"]["job_id"], job["attempt_id"])).encode())
+        return size
 
     def bind(self, capabilities, *, cleanup_only=False):
         if capabilities["session_id"] != self.state["session_id"]:
@@ -1049,12 +1062,14 @@ class Engine:
                 "A coordinator-declared independent_validator runs against this output directory during finish; "
                 "the coordinator must also record accepted, rework, or rejected after reviewing its result.\n"
             )
+        owned_scratch = self.scratch_record(job)
         prompt = (f"{instructions}{task}\n\nManaged-job output contract:\n"
                   f"Canonical output directory: {job['worker_output']}\n"
                   f"Collection contract output directory: {job['worker_output']}\n"
                   f"Expected result: {expectation}\n"
                   f"Output directory: {job['worker_output']}\n"
                   f"Telemetry path: {Path(job['worker_output']) / 'telemetry.json'}\n"
+                  + (scratch.instruction(owned_scratch["path"]) if owned_scratch else "")
                   + brief + worker_contract + telemetry_contract + output_contract + encoded(receipt).decode() + "\n")
         if spec.get("local_lane") is True and contains_secret_material(prompt):
             raise JobError("invalid_input", "local_lane prompt contains secret-like material; remove credentials or secrets before launch")
@@ -1072,7 +1087,7 @@ class Engine:
         if authorize is not None:
             authorize(job, self.admission, self.state["request"]["request_id"], self.root)
         prompt = self.prompt(job)
-        if len(prompt.encode()) > 100000:
+        if len(prompt.encode()) > MAX_PROMPT_BYTES:
             raise JobError("invalid_input", "managed prompt exceeds 100000 UTF-8 bytes")
         Path(job["host_output"]).mkdir(parents=True, exist_ok=True, mode=0o700)
         job["pending_effect"] = {"action": action, "started_at": now()}
@@ -1158,6 +1173,50 @@ class Engine:
             self.release_admission(job)
         self.checkpoint()
 
+    @staticmethod
+    def scratch_record(job):
+        """The current attempt's ownership record; jobs from older launchers have none."""
+        return next((item for item in reversed(job.get("history", ()))
+                     if item.get("action") == "scratch_created"
+                     and item.get("attempt_id") == job["attempt_id"]), None)
+
+    def prepare_scratch(self, job):
+        """Create the attempt's scratch directory before its first launch effect."""
+        if (not never_launched(job) or not scratch.supported(job["spec"])
+                or self.scratch_record(job) is not None):
+            return True
+        try:
+            record = scratch.create(self.admission.state_dir, job["spec"]["job_id"], job["attempt_id"])
+        except OSError as error:
+            job["issue"] = f"cannot create the attempt's scratch directory; no worker was started: {error}"
+            self.release_admission(job)
+            self.checkpoint()
+            return False
+        job["history"].append({"action": "scratch_created", **record, "observed_at": now()})
+        self.checkpoint()
+        return True
+
+    def settle_scratch(self, job):
+        """Remove a successful attempt's scratch directory, or record why it stays.
+
+        This runs after the job is finished and never changes its outcome.
+        """
+        record = self.scratch_record(job)
+        if record is None or record.get("status") == "removed":
+            return
+        grade = self.coordinator_grades.get(job["spec"]["job_id"], {}).get("grade")
+        if (job["collection"] is None or job["collection_error"] or job["collection"]["outcome"] != "complete"
+                or job["worker_disposition"] not in (None, "completed") or grade in ("rework", "rejected")):
+            record.update(status="kept", detail="kept as evidence: the attempt did not end with an accepted result")
+        else:
+            try:
+                found = scratch.remove(self.admission.state_dir, job["spec"]["job_id"],
+                                       job["attempt_id"], record)
+                record.update(status="removed", detail=None if found else "it was already absent")
+            except (JobError, OSError, RecursionError) as error:
+                record.update(status="kept", detail=f"not removed: {error}")
+        self.checkpoint()
+
     def launch(self, job):
         if self.fresh_quota_recovery_deferred(job):
             self.refresh_hold(job)
@@ -1191,6 +1250,8 @@ class Engine:
                     self.refuse_review(job, error)
                     return
                 self.checkpoint()
+            if not self.prepare_scratch(job):
+                return
             planned = self.lifecycle.step(job)
             action = planned.effects[0].action if planned.effects else None
             if action is None:
@@ -1700,6 +1761,7 @@ class Engine:
                                           if reconciled else {})})
             job["issue"] = None
             self.checkpoint()
+            self.settle_scratch(job)
             outcomes[job_id] = {"finished": True, "workspace_closed": True,
                                 "worker_disposition": job.get("worker_disposition"),
                                 "worker_result_validation": validation,
@@ -2060,6 +2122,8 @@ class Engine:
         for job in self.state["jobs"]:
             model_evidence = next((entry["model_evidence"] for entry in reversed(job["history"])
                                    if verified_model(job, entry.get("model_evidence"))), None)
+            scratch_directories = [{key: entry.get(key) for key in ("attempt_id", "path", "status", "detail")}
+                                   for entry in job["history"] if entry.get("action") == "scratch_created"]
             jobs.append({"job_id": job["spec"]["job_id"], "agent_name": job["agent_name"],
                          "phase": job["phase"], "pane_id": job["pane_id"], "route": job["spec"]["route"],
                          "provider": job["provider"], "model": job["admission_model"],
@@ -2078,6 +2142,7 @@ class Engine:
                          "workspace_closed": job.get("workspace_closed", False),
                          **({"repository_worktree_release": job["repository_worktree_release"]}
                             if job.get("repository_worktree_release") is not None else {}),
+                         **({"scratch_directories": scratch_directories} if scratch_directories else {}),
                          "worker_disposition": job.get("worker_disposition"),
                          "admission_wait": job.get("admission_wait"),
                          "collection": job["collection"], "collection_error": job["collection_error"],

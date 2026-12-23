@@ -702,6 +702,47 @@ The run concurrency and shared provider cap both apply. Managed jobs reserve pro
 
 For finite jail jobs, the internal `jail-runner.py` runs the fixed launcher command and writes an attempt-bound exit record on the host after it returns. This survives disappearance of Herdr's live agent classification. It is not a general shell runner. A missing or mismatched exit record establishes no completion. Created panes/workspaces remain available for inspection.
 
+## Attempt scratch directory
+
+Before the first launch effect of an attempt, the launcher creates a new, empty
+directory with mode 700 and names it in the worker prompt. Every attempt gets
+its own, including a rate-limit retry. The directories are in `attempt-scratch/`
+beside the shared admission state (`~/.local/state/orchestrator/`), outside every
+run directory, so scans of a run never find a worker's temporary files. If the
+directory cannot be created, the job stays pending with that issue, no worker
+starts, and the provider lease is released; `resume` tries again.
+
+The worker need not empty or remove the directory. Do not ask for that in a
+brief: a broad delete can be refused and stall finished work.
+
+`finish` removes the directory after the result is validated and the workspace
+is closed. It needs a `complete` receipt, no disposition other than `completed`,
+and no `rework` or `rejected` grade. The `scratch_created` history entry of the
+attempt in `state.json` is the ownership record. Immediately before removal, the
+launcher opens the recorded path without following links and checks the attempt,
+job, scratch root, inode, owner and mount. It deletes links as links. In any
+doubt it leaves the directory. A refused or failed removal does not change the
+result or the settlement; a later `finish` tries again.
+
+The directory of a failed, blocked, cancelled or rate-limited attempt is kept as
+evidence. JSON results list every attempt's directory under the job's
+`scratch_directories` with `path`, `status` (`in_use`, `kept` or `removed`) and
+`detail`. Nothing removes kept directories automatically. A launcher crash
+between creating and recording a directory can leave an empty one without a
+record; the next launch creates another.
+
+| Launch way | Scratch path |
+|---|---|
+| `herdr-jobs.py`, agent route (Codex, Claude Code, Pi, local lane) | Yes |
+| `native-dispatch.py`, agent route | Yes; same engine |
+| Either command, jail route (`jail-runner.py`) | No; the jail cannot see the host path |
+| `native-jail-runner.py` | No; it keeps its own `scratch_root`, which nothing removes |
+| Reducer library (`NativeHerdrAdapter`) | No |
+| Isolated audit and offline canary | No; their containers have a private `/tmp` |
+| Harness-native subagents | No; this launcher does not start them |
+
+A harness sandbox that limits writes must allow the scratch root.
+
 ## Ticket receipt comments
 
 Set a job's `ticket_id` to the positive numeric Vikunja task ID to authorize the
@@ -772,6 +813,6 @@ Every successful operation emits one JSON object naming request/run identity, ba
 | 10 | Partial batch or work needing attention |
 | 130 | Interrupted; resume from durable state |
 
-Host calls can create workspaces/panes, start provider-backed workers, and submit task content under existing task authority. The helper writes only its run state, configured artifact locations, collected snapshots, and explicit finish dispositions. `finish` releases the job's provider lease and closes the exact workspace ID recorded from its pane-move response; Herdr 0.9.3 exposes that ID at `result.move_result.created_workspace.workspace_id` (the helper also accepts `workspace.workspace_id` or `workspace_id`). For repository writers, it releases the separate worktree lease after verifying that the candidate branch/head/base matches the lease and is cleanly merged into `main`; it keeps an unmerged lease for review unless the coordinator explicitly abandons it. It performs no installation, registration, automatic cancellation, background-adapter launch, or successor handoff.
+Host calls can create workspaces/panes, start provider-backed workers, and submit task content under existing task authority. The helper writes only its run state, attempt scratch directories, configured artifact locations, collected snapshots, and explicit finish dispositions. `finish` releases the job's provider lease and closes the exact workspace ID recorded from its pane-move response; Herdr 0.9.3 exposes that ID at `result.move_result.created_workspace.workspace_id` (the helper also accepts `workspace.workspace_id` or `workspace_id`). For repository writers, it releases the separate worktree lease after verifying that the candidate branch/head/base matches the lease and is cleanly merged into `main`; it keeps an unmerged lease for review unless the coordinator explicitly abandons it. It performs no installation, registration, automatic cancellation, background-adapter launch, or successor handoff.
 
 If the helper or required binding is unavailable, return the capability gap and its recovery path. A manual continuation must be explicit, preserve policy and receipt obligations, and account for existing owned resources. Unknown effects are not evidence that nothing happened.

@@ -49,11 +49,13 @@ def request():
 
 
 def normalized(value, root):
+    """Drop scratch records too: only the engine creates directories, the reducer names none."""
     if isinstance(value, dict):
         return {key: "$LEASE" if key == "admission_lease_id" else normalized(item, root)
-                for key, item in value.items()}
+                for key, item in value.items() if key != "scratch_directories"}
     if isinstance(value, list):
-        return [normalized(item, root) for item in value]
+        return [normalized(item, root) for item in value
+                if not (isinstance(item, dict) and item.get("action") == "scratch_created")]
     if isinstance(value, str):
         return value.replace(str(root), "$RUN_DIR")
     return value
@@ -66,7 +68,7 @@ class StopAfterEffect(Exception):
 def legacy_engine_at_phase(request_value, run_dir, phase):
     run_dir.mkdir()
     transport = FakeNativeTransport()
-    engine = Engine(run_dir, transport, Deadline(), FakeAdmissionStore())
+    engine = Engine(run_dir, transport, Deadline(), FakeAdmissionStore(run_dir.parent))
     seed = None
     with patch("herdr_jobs.engine.uuid.uuid4", return_value=SimpleNamespace(hex=ATTEMPT_ID)), \
             patch("herdr_jobs.engine.now", return_value=FIXED_TIME):
@@ -256,7 +258,7 @@ class CompatibilityTest(unittest.TestCase):
             legacy_run_dir = root / "legacy"
             legacy_run_dir.mkdir()
             legacy_transport = FakeNativeTransport()
-            legacy_engine = Engine(legacy_run_dir, legacy_transport, Deadline(), FakeAdmissionStore())
+            legacy_engine = Engine(legacy_run_dir, legacy_transport, Deadline(), FakeAdmissionStore(root))
 
             def legacy_runner(pinned_request):
                 with patch("herdr_jobs.engine.uuid.uuid4", return_value=SimpleNamespace(hex=ATTEMPT_ID)), \
