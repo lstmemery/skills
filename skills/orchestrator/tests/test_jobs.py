@@ -184,12 +184,16 @@ class JobsTest(unittest.TestCase):
         self.assertEqual(process.stderr, "", process.stderr)
         return process.returncode, json.loads(process.stdout)
 
-    def run_until(self, done, **kwargs):
+    def run_until(self, done, wait_seconds=0.3):
         """Run, then resume until done(saved jobs): a call ends at its limit, however little it launched."""
-        code, result = self.call(**kwargs)
-        limit = time.monotonic() + 30
-        while not done(self.state()["jobs"]):
-            self.assertLess(time.monotonic(), limit, "the launches did not finish")
+        started = time.monotonic()
+        code, result = self.call(wait_seconds=wait_seconds)
+        # Only a call that used its whole limit may be continued; one that gave up early is a fault.
+        used_limit = time.monotonic() - started >= wait_seconds
+        while not done(jobs := self.state()["jobs"]):
+            seen = [(job["phase"], job["issue"], job["admission_wait"]) for job in jobs]
+            self.assertTrue(used_limit, f"the first call ended before its limit: {seen}")
+            self.assertLess(time.monotonic() - started, 30, f"the launches did not finish: {seen}")
             code, result = self.call("resume", wait_seconds=1.2)
         return code, result
 
