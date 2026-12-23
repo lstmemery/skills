@@ -1657,6 +1657,7 @@ class CheckScriptExemptionTest(unittest.TestCase):
             "Run in the worktree: python3 -I a/test-x.py; bash b/run-tests.sh; test-y.sh (after reading it)",
             "bash run-tests.sh passes (see logs/run.txt); evidence in `logs/checks.txt`",
             "bash run-tests.sh passes; `/tmp/out.txt` is written",
+            "bash run-tests.sh passes and /srv/app is unchanged", "Run `bash run-tests.sh`. Then record the output",
             "python3 tools/memory-lint.py ; python3 -m unittest tests.test_a ; git diff --check a b",
             "Run ./run-tests.sh -k 'not slow' and record the output",
             "Run run-tests.sh, then confirm that `systemctl status app.service` is unchanged")
@@ -1688,7 +1689,8 @@ class CheckScriptExemptionTest(unittest.TestCase):
                             "Run run-tests.sh. sudo /srv/bin/deploy", "Run `run-tests.sh` after `/srv/bin/deploy`",
                             "Run run-tests.sh and **deploy.sh**", "bash run-tests.sh passes, then ~/bin/deploy",
                             'Run run-tests.sh, then eval "$cmd"', "Run run-tests.sh # && /srv/bin/deploy",
-                            "Run run-tests.sh; 'bash' deploy")
+                            "Run run-tests.sh; 'bash' deploy", "Run run-tests.sh && . .env",
+                            "Run `. .env && run-tests.sh`", "Run `run-tests.sh`. bash deploy")
 
     def test_a_command_in_the_arguments_is_refused(self):
         for arguments in ("deploy.sh", "./deploy", "--hook=./deploy.sh", "--exec deploy.sh --now", "-- ./deploy",

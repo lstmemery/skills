@@ -117,9 +117,11 @@ FILE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 FILE_NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 QUOTED_WORD = re.compile(r"([`'\"])(\S+?)\1")
 # Where a command can start inside another command's arguments or after prose
-# ("run-tests.sh, then bash deploy").
-ARGUMENT_COMMAND = re.compile(r"[`'\"\\]|\s[-\u2013\u2014]{1,2}(?=\s)|[.,:](?=\s)"
-                              r"|(?<!\S)(?:and|or|then|after|before)(?=\s)"
+# ("run-tests.sh, then bash deploy"). A dot at the start of a command sources a file,
+# and "and /srv/app is unchanged" only describes a path.
+ARGUMENT_COMMAND = re.compile(r"[`'\"\\]|\s[-\u2013\u2014]{1,2}(?=\s)"
+                              r"|(?:(?<=[^\s;&|(])(?<![\s(=][`'\"])[.,:]|(?<!\S)(?:and|or|then|after|before))(?=\s)"
+                              r"(?!\s+\S+\s+(?:is|are|was|were|has|have|stays?|remains?)\b)"
                               r"|(?<!\S)(?=(?:\S*/)?(?:systemctl|service)\s)")
 # Executables invoked by path from these directories are system binaries, not scripts.
 SYSTEM_BIN_DIRS = ("/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/")
@@ -1562,7 +1564,7 @@ def _exempts_checks(line, covered):
         if ((word.startswith(("./", "../")) or word.lower().endswith(tuple(SCRIPT_SUFFIXES)))
                 and not _is_check_script(word) and not covered(SCRIPT_ACTION, word)):
             return False
-    commands = ARGUMENT_COMMAND.sub(" ; ", QUOTED_WORD.sub(r" \2 ", line.replace("#", " ")))
+    commands = ARGUMENT_COMMAND.sub(" ; ", QUOTED_WORD.sub(r" \2", line.replace("#", " ")))
     return all(covered(action, target) or (action == SCRIPT_ACTION and (
                    _is_check_script(target) or Path(target).suffix.lower() in DATA_SUFFIXES))
                for action, targets in _command_actions(commands, True) for target in targets)

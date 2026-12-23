@@ -119,7 +119,8 @@ side is right.
   (`run-tests.sh`, `test_x.py`, `runTests2.sh`, not `latest-deploy.sh` or
   `tests/deploy.sh`) needs no steps, unless another script or a service action
   without steps is on the same line, also as an argument (a path such as
-  `/srv/bin/deploy`, without `./` or a suffix, is not recognised there). Such a script can still
+  `/srv/bin/deploy`, without `./` or a suffix, is not recognised there
+  or after words such as "followed by"). Such a script can still
   do something else, so list its steps when you know that it has side effects.
   A list after a lead-in such as "Run these scripts in order:" is read as commands, and so is
   any fence when the lead-in's last clause asks to run it ("Execute this on
