@@ -1656,7 +1656,7 @@ class CheckScriptExemptionTest(unittest.TestCase):
         self.assert_cleared(
             "Run in the worktree: python3 -I a/test-x.py; bash b/run-tests.sh; test-y.sh (after reading it)",
             "bash run-tests.sh passes (see logs/run.txt); evidence in `logs/checks.txt`",
-            "bash run-tests.sh passes; `/tmp/out.txt` is written",
+            "bash run-tests.sh passes; `/srv/out.txt` is written",
             "bash run-tests.sh passes and /srv/app is unchanged", "Run `bash run-tests.sh`. Then record the output",
             "python3 tools/memory-lint.py ; python3 -m unittest tests.test_a ; git diff --check a b",
             "Run ./run-tests.sh -k 'not slow' and record the output",
