@@ -98,10 +98,18 @@ side is right.
   `nohup`, `flock`, `uv run`, `sh -c` and shell control words, so a wrapped
   command still needs its steps; `service NAME restart` counts as a systemctl
   action; so do `qm guest exec`, `docker`/`podman exec`, `docker compose
-  exec`, `machinectl shell`, `nsenter` and `chroot`, and a unit action
+  exec` and `run`, `machinectl shell`, `nsenter` and `chroot`, and a unit action
   after a literal `--` of any other program that runs a command (`kubectl exec
   app --`, `incus exec 114 -- sh -c ...`); `--` after `echo`, `printf`, `grep`,
-  `git` and similar programs only ends their options. Running a script with `--help` still runs it. A list after a
+  `git` and similar programs only ends their options. A command given to
+  `find -exec`, `git -c core.pager=...` (or another setting that holds a
+  command), `git rebase --exec`, `git bisect run`, `git submodule foreach`,
+  `watch` or `eval` is read the same way. When the brief does not show the
+  command (`... | sh`, `eval "$cmd"`), the check refuses the brief: write the
+  command out and list its steps, or say what it runs in a `steps inspected:`
+  section. The check does not read `docker run`, `core.hooksPath` or commands
+  in environment variables such as `GIT_PAGER`, so list those steps yourself.
+  Running a script with `--help` still runs it. A list after a
   lead-in such as "Run these scripts in order:" is read as commands, and so is
   any fence when the lead-in's last clause asks to run it ("Execute this on
   pve:"). Put commands shown only as examples in `text` fences with no
@@ -116,9 +124,16 @@ side is right.
   series closed by "or" whose clauses each start with an action verb ("Do not
   edit any live file, run sync-context.sh, or start sessions"). Only a comma
   continues a negation: in "Do not edit the config: restart X" the restart is
-  an instruction. Read-only `systemctl`
+  an instruction, and so it is after ", and" once the list has closed with "or"
+  ("Never push, merge, or deploy, and restart X"). Without that comma ("...,
+  or push and restart X") the words can mean either, and the check reads them
+  as forbidden, so it does not refuse the brief. Always put an instruction that
+  follows a "do not" list in its own sentence. A command in backticks at the
+  start of a sentence or after "then" counts as an instruction when it has
+  arguments, also with a closing "now" or "first". Read-only `systemctl`
   commands, descriptive sentences ("systemd can restart the unit"), lone file
-  paths in a list, and ordinary references to systemd do not require a
+  paths in a list, relative paths that a sentence only names ("compare `../a`
+  and ../b"), and ordinary references to systemd do not require a
   listing. A refusal names every uncovered target. The check validates the
   listing's shape and matching targets. The coordinator verifies the
   substance of the listed steps before launch.
