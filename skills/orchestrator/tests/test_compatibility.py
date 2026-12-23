@@ -48,6 +48,16 @@ def request():
     }
 
 
+def without_scratch(value):
+    """Drop the engine's scratch records: only the engine creates directories, the reducer names none."""
+    if isinstance(value, dict):
+        return {key: without_scratch(item) for key, item in value.items() if key != "scratch_directories"}
+    if isinstance(value, list):
+        return [without_scratch(item) for item in value
+                if not (isinstance(item, dict) and item.get("action") == "scratch_created")]
+    return value
+
+
 def normalized(value, root):
     if isinstance(value, dict):
         return {key: "$LEASE" if key == "admission_lease_id" else normalized(item, root)
@@ -66,7 +76,7 @@ class StopAfterEffect(Exception):
 def legacy_engine_at_phase(request_value, run_dir, phase):
     run_dir.mkdir()
     transport = FakeNativeTransport()
-    engine = Engine(run_dir, transport, Deadline(), FakeAdmissionStore())
+    engine = Engine(run_dir, transport, Deadline(), FakeAdmissionStore(run_dir.parent))
     seed = None
     with patch("herdr_jobs.engine.uuid.uuid4", return_value=SimpleNamespace(hex=ATTEMPT_ID)), \
             patch("herdr_jobs.engine.now", return_value=FIXED_TIME):
@@ -214,8 +224,8 @@ class CompatibilityTest(unittest.TestCase):
                 expected = fixtures[phase]
                 legacy_view = launch_compatibility_view(legacy_result, legacy_persisted_state)
                 self.assertEqual(
-                    {"result": normalized(legacy_view[0], legacy_run_dir),
-                     "state": normalized(legacy_view[1], legacy_run_dir)},
+                    {"result": normalized(without_scratch(legacy_view[0]), legacy_run_dir),
+                     "state": normalized(without_scratch(legacy_view[1]), legacy_run_dir)},
                     expected,
                 )
 
@@ -256,7 +266,7 @@ class CompatibilityTest(unittest.TestCase):
             legacy_run_dir = root / "legacy"
             legacy_run_dir.mkdir()
             legacy_transport = FakeNativeTransport()
-            legacy_engine = Engine(legacy_run_dir, legacy_transport, Deadline(), FakeAdmissionStore())
+            legacy_engine = Engine(legacy_run_dir, legacy_transport, Deadline(), FakeAdmissionStore(root))
 
             def legacy_runner(pinned_request):
                 with patch("herdr_jobs.engine.uuid.uuid4", return_value=SimpleNamespace(hex=ATTEMPT_ID)), \
@@ -287,8 +297,8 @@ class CompatibilityTest(unittest.TestCase):
 
             expected_result = json.loads((FIXTURES / "engine-launch-result.json").read_text())
             expected_state = json.loads((FIXTURES / "engine-launch-state.json").read_text())
-            self.assertEqual(normalized(legacy_engine.result(), legacy_run_dir), expected_result)
-            self.assertEqual(normalized(legacy_engine.state, legacy_run_dir), expected_state)
+            self.assertEqual(normalized(without_scratch(legacy_engine.result()), legacy_run_dir), expected_result)
+            self.assertEqual(normalized(without_scratch(legacy_engine.state), legacy_run_dir), expected_state)
             self.assertEqual(result.state["jobs"][0]["phase"], "submitted")
             stored = json.loads((legacy_run_dir / "state.json").read_text())
             self.assertNotIn("telemetry", stored["jobs"][0])

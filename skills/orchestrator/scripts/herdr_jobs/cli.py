@@ -178,6 +178,13 @@ def preview_runtime_argv(job):
     return argv
 
 
+def kept_scratch_message(jobs):
+    """Name the scratch directories that stay, because nothing removes them later."""
+    kept = [entry["path"] for job in jobs for entry in job.get("scratch_directories", ())
+            if entry["status"] != "removed"]
+    return f" Kept scratch directories, which nothing removes automatically: {', '.join(kept)}." if kept else ""
+
+
 def finish_message(finish):
     validations = finish["jobs"]
     validated = [job_id for job_id, item in validations.items()
@@ -387,7 +394,7 @@ def main(argv=None, transport_factory=LaunchTransport, *, backend="managed",
                 if not finish["complete"]:
                     result["batch_state"] = "partial"
             if args.operation == "finish" and finish["complete"]:
-                result["next_action"] = {"kind": "review", "argv": None, "message": finish_message(finish)}
+                result["next_action"] = {"kind": "review", "argv": None, "message": finish_message(finish) + kept_scratch_message(result["jobs"])}
             elif result["batch_state"] == "collected":
                 result["next_action"] = {"kind": "review", "argv": None, "message": "Assess collected artifacts against the task."}
             else:
