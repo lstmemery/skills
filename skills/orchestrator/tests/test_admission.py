@@ -188,6 +188,14 @@ class AdmissionTest(unittest.TestCase):
                                     for index in range(0, len(line), width))
                 self.assertEqual(rate_limit_from_output(wrapped, runtime="pi", now=1000.0), known)
 
+    def test_pi_error_after_a_line_that_does_not_qualify_is_recognized(self):
+        known = {"retry_after_seconds": None, "source": None}
+        for first in (' Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}',
+                      ' Error: 429 {"error":{"type":"GoUsageLimitError",...}}'):
+            with self.subTest(first=first):
+                pane = first + '\n Error: 429: {"code":"1302"}\n'
+                self.assertEqual(rate_limit_from_output(pane, runtime="pi", now=1000.0), known)
+
     def test_natural_reset_banners_parse_relative_and_zoned_times(self):
         relative = rate_limit_from_output(
             "You've hit your usage limit · resets in 2h 13m",

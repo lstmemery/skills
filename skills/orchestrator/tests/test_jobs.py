@@ -1929,6 +1929,47 @@ class JobsTest(unittest.TestCase):
                     (self.root / "closed-workspaces.json").unlink()
                     (self.root / "events.json").unlink()
 
+    def test_assignment_that_quotes_the_pi_error_keeps_the_slot(self):
+        quote = self.PI_LIMIT_PANE.strip()
+        for name, task in (("own line", f"Explain this error:\n{quote}\n"), ("in a sentence", f"Explain {quote} briefly.\n")):
+            with self.subTest(name):
+                self.run = self.root / f"quote-{name}"
+                self.admission_dir = self.root / f"admission-quote-{name}"
+                isolate_admission_state(self, self.admission_dir)
+                self.task.write_text(task)
+                before = self.pi_job_with_unproven_prompt(age=0)
+                self.configure(jobs={"job0": "ambiguous"}, pane_output=self.PI_LIMIT_PANE,
+                               observation={"state": "idle", "identity_verified": True})
+
+                self.call("resume")
+                _, result = self.cancel_job0()
+
+                self.assertFalse(result["finish_complete"], result)
+                self.assertIn("may still start", result["finish"]["jobs"]["job0"]["issue"])
+                job = self.state()["jobs"][0]
+                self.assertEqual((job["pending_effect"], job["attempt_id"], job["rate_limit_seen"]),
+                                 (before["pending_effect"], before["attempt_id"], False))
+                self.assertEqual(AdmissionStore(self.admission_dir).status()["active_count"], 1)
+                self.assertEqual(sum(event["action"] == "prompt" for event in self.events()), 1)
+
+                self.age_pending_effect(121)
+                self.assertTrue(self.cancel_job0()[1]["finish_complete"])
+                (self.root / "closed-workspaces.json").unlink()
+                (self.root / "events.json").unlink()
+
+    def test_finished_pi_report_that_quotes_the_error_starts_no_backoff(self):
+        self.write_jobs(1, runtime="pi", provider="codex", model="gpt-6-luna", effort="low")
+        self.configure(pane_output=self.PI_LIMIT_PANE)
+
+        self.call()
+        self.call("resume")
+
+        job = self.state()["jobs"][0]
+        self.assertIsNotNone(job["collection"])
+        self.assertIsNone(job["collection_error"])
+        self.assertFalse(job["rate_limit_seen"])
+        self.assertFalse(any(item["action"] == "provider_rate_limit" for item in job["history"]))
+
     def test_pi_limit_that_outlasts_recovery_can_still_be_closed(self):
         for name, delay in (("long", 2592000), ("persistent", 0)):
             with self.subTest(limit=name):

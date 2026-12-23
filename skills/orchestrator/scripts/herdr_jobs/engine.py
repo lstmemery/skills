@@ -10,7 +10,8 @@ import uuid
 from .codex_model import codex_model_pin, ready_for_prompt, verified_model
 from .continuation import record_continuation_working
 from .admission_gates import LaunchRefused, QuotaProbe, launch_context
-from .admission import AdmissionStore, backoff_delay, dispatch_lease_id, normalize_model, normalize_provider
+from .admission import (AdmissionStore, backoff_delay, dispatch_lease_id, normalize_model, normalize_provider,
+                        quotes_pi_provider_error)
 from .edit_scope import declared_brief_contract
 from .records import (MAX_RECEIPT_ARTIFACTS, JobError, atomic_bytes, bounded_file, digest, encoded, fields,
                       ensure_local_lane_admitted, ensure_task_admitted, integer, load_json, now,
@@ -38,8 +39,9 @@ WORKER_DISPOSITIONS = {"completed", "blocked", "failed", "cancelled"}
 LAUNCH_ACTIONS = {"split", "move", "retry_setup", "start", "prompt", "jail"}
 # Refused by launch policy, or a refused retry that only the recovery fence defers.
 HELD_WAITS = ("policy", "assignment", "deferred")
-# One call lasts at most 60 seconds, so a prompt is delivered or dropped by then.
-# The rest is time for an idle worker to show that it started.
+# One call lasts at most 60 seconds of running time, so a prompt is normally delivered or
+# dropped by then. The rest is time for an idle worker to show that it started. This is wall-clock
+# time: a suspended machine or a clock step can use it up early.
 PROMPT_START_GRACE_SECONDS = 120
 DEFERRED_RETRY = "fresh quota recovery deferred; coordinator effect reconciliation required"
 
@@ -1800,6 +1802,13 @@ class Engine:
                 job["settled"] = False
                 return
         rate_limit = observation.get("rate_limit")
+        if rate_limit is not None and job["spec"]["route"]["runtime"] == "pi":
+            # The pane also shows the assignment and the final report, and either may quote the error.
+            spec = job["spec"]
+            assignment = (spec.get("task"), spec.get("output_expectation"), spec.get("name"),
+                          (spec.get("override") or {}).get("instruction"))
+            if receipt_valid or any(quotes_pi_provider_error(part) for part in assignment if part):
+                rate_limit = None
         if rate_limit is not None:
             self.note_rate_limit(job, rate_limit)
             if (job["pending_effect"] and lifecycle in ("idle", "done", "exited")

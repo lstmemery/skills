@@ -218,21 +218,7 @@ def backoff_delay(retry_after=None, reset_at=None, default_seconds=60, now=None)
     return float(default_seconds), "default"
 
 
-def _pi_provider_error(output):
-    # Without the colon, only a JSON body directly after the status counts.
-    marker = re.search(r"(?im)^\s*Error:\s*429(?:\s*:\s*|\s+(?=\{))", output)
-    if marker is None:
-        return False
-    body = output[marker.end():]
-    start = body.find("{")
-    if start < 0:
-        return False
-    try:
-        # A narrow pane wraps the body, which puts raw line breaks inside strings.
-        payload, _ = json.JSONDecoder(strict=False).raw_decode(body[start:])
-    except json.JSONDecodeError:
-        return False
-
+def _pi_provider_error(output, line_start=r"^\s*"):
     def has_marker(value):
         if isinstance(value, dict):
             if str(value.get("code", "")) == "1302":
@@ -242,7 +228,24 @@ def _pi_provider_error(output):
             return any(has_marker(child) for child in value)
         return isinstance(value, str) and re.sub(r"\s+", "", value) == "GoUsageLimitError"
 
-    return has_marker(payload)
+    # Without the colon, only a JSON body directly after the status counts.
+    for marker in re.finditer(rf"(?im){line_start}Error:\s*429(?:\s*:\s*|\s+(?=\{{))", output):
+        start = output.find("{", marker.end())
+        if start < 0:
+            return False
+        try:
+            # A narrow pane wraps the body, which puts raw line breaks inside strings.
+            payload, _ = json.JSONDecoder(strict=False).raw_decode(output[start:])
+        except json.JSONDecodeError:
+            continue
+        if has_marker(payload):
+            return True
+    return False
+
+
+def quotes_pi_provider_error(text):
+    """True when `text` holds a recognized Pi error anywhere: a pane may wrap it to the start of a line."""
+    return _pi_provider_error(text, line_start="")
 
 
 def _codex_rate_limit_banner(output):
