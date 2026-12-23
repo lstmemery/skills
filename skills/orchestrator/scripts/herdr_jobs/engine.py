@@ -1063,8 +1063,8 @@ class Engine:
     def prompt_may_quote_pi_error(self, job):
         try:
             return quotes_pi_provider_error(self.prompt(job))
-        except JobError:
-            return True  # The rules changed since launch, so the sent text is unknown: keep the slot.
+        except (JobError, LookupError, OSError, ValueError):
+            return True  # An older run or changed rules: the sent text cannot be rebuilt, so keep the slot.
 
     def effect(self, job, action):
         self.deadline.check()

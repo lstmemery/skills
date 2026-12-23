@@ -1,5 +1,6 @@
 """Independent reviews scheduled through the managed-job interface."""
 
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -8,11 +9,17 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from support import isolate_admission_state
 
 
 PACKAGE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PACKAGE / "scripts"))
+
+from herdr_jobs.engine import Engine
+from herdr_jobs.records import JobError, encoded
+
 DRIVER = PACKAGE / "tests/driver.py"
 
 
@@ -60,7 +67,7 @@ class ReviewJobsTests(unittest.TestCase):
         return subprocess.run(["git", *args], env=environment, capture_output=True,
                               text=True, check=True).stdout.strip()
 
-    def call(self, operation="run", jobs=None, concurrency=1):
+    def call(self, operation="run", jobs=None, concurrency=1, extra=()):
         if jobs is not None:
             self.manifest.write_text(json.dumps({"schema_version": 1,
                 "request_id": "review-fixture", "concurrency": concurrency, "jobs": jobs}))
@@ -68,7 +75,7 @@ class ReviewJobsTests(unittest.TestCase):
                    "--host-contract", str(self.fixture), "--wait-seconds", "0.8"]
         if operation in ("run", "add"):
             command.extend(["--manifest", str(self.manifest), "--policy", str(PACKAGE / "launch-policy.json")])
-        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, timeout=15)
+        result = subprocess.run([*command, *extra], cwd=self.root, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.stderr, "")
         return result.returncode, json.loads(result.stdout)
 
@@ -97,25 +104,62 @@ class ReviewJobsTests(unittest.TestCase):
                               if e["job_id"] == "reviewer" and e["action"] == "split")
         self.assertLess(author_done, reviewer_start)
 
-    def test_review_of_a_task_that_quotes_the_pi_error_keeps_its_prompt(self):
+    def pi_review_with_unproven_prompt(self, change=lambda job: None):
+        """A Pi review whose prompt was sent but never proven, with a quota error in its pane."""
         pane = (PACKAGE / "tests/fixtures/herdr/pi-go-usage-limit.txt").read_text()
-        self.task.write_text(f"Handle this error:\n{pane.strip()}\n")
         fixture = json.loads(self.fixture.read_text())
         fixture["jobs"] = {"reviewer": "ambiguous"}
         self.fixture.write_text(json.dumps(fixture))
         override = {"runtime": "pi", "provider": "codex", "model": "gpt-6-luna", "effort": "low",
                     "instruction": "Use Pi for this review."}
         self.call(jobs=[self.author, {"job_id": "reviewer", "review_of": "author", "override": override}])
-        before = json.loads((self.run / "state.json").read_text())["jobs"][1]
-        self.assertEqual(before["pending_effect"]["action"], "prompt")
+        self.assertEqual(self.change_review(change)["pending_effect"]["action"], "prompt")
         fixture.update(pane_output=pane, observation={"state": "idle", "identity_verified": True})
         self.fixture.write_text(json.dumps(fixture))
 
-        self.call("resume")
+    def change_review(self, change):
+        state = json.loads((self.run / "state.json").read_text())
+        change(state["jobs"][1])
+        (self.run / "state.json").write_bytes(encoded(state) + b"\n")
+        return state["jobs"][1]
 
+    def assert_resume_keeps_the_prompt(self):
+        before = json.loads((self.run / "state.json").read_text())["jobs"][1]
+        self.call("resume")
         after = json.loads((self.run / "state.json").read_text())["jobs"][1]
         self.assertEqual((after["pending_effect"], after["attempt_id"], after["rate_limit_seen"]),
                          (before["pending_effect"], before["attempt_id"], False))
+
+    def test_review_of_a_task_that_quotes_the_pi_error_keeps_its_prompt(self):
+        pane = (PACKAGE / "tests/fixtures/herdr/pi-go-usage-limit.txt").read_text()
+        self.task.write_text(f"Handle this error:\n{pane.strip()}\n")
+        self.pi_review_with_unproven_prompt()
+        self.assert_resume_keeps_the_prompt()
+
+    def test_review_from_an_older_run_keeps_its_prompt_and_can_be_closed(self):
+        def older(job):  # runs before 2026-11-03 did not record these
+            del job["review_binding"]["worktree_path"], job["review_binding"]["git_common_dir"]
+
+        def age(job):
+            started = datetime.now(timezone.utc) - timedelta(seconds=121)
+            job["pending_effect"]["started_at"] = started.isoformat()
+
+        self.pi_review_with_unproven_prompt(older)
+        self.assert_resume_keeps_the_prompt()
+        self.change_review(age)
+        _, result = self.call("finish", extra=("--coordinator-disposition-override", "reviewer=cancelled",
+                                               "--coordinator-override-reason", "Provider quota."))
+        reviewer = json.loads((self.run / "state.json").read_text())["jobs"][1]
+        self.assertEqual((reviewer["worker_disposition"], reviewer["workspace_closed"], reviewer["pending_effect"]),
+                         ("cancelled", True, None), result)
+
+    def test_prompt_that_cannot_be_rebuilt_counts_as_a_quote(self):
+        for error in (JobError("invalid_input", "rule added after launch"), KeyError("worktree_path"),
+                      FileNotFoundError(), ValueError()):
+            with self.subTest(type(error).__name__):
+                engine = mock.Mock(spec=["prompt"])
+                engine.prompt.side_effect = error
+                self.assertIs(Engine.prompt_may_quote_pi_error(engine, {}), True)
 
     def clean_review_output(self, name="review", base=None):
         review = self.root / "fixture-output" / name
