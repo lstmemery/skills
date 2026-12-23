@@ -30,7 +30,14 @@ from support import isolate_admission_state
 from herdr_jobs.records import JobError, digest, encoded, prepare, run_lock
 
 
+def started_or_refused(jobs):
+    return all(job["phase"] == "submitted" or (job["admission_wait"] or {}).get("reason") == "capacity"
+               for job in jobs)
+
+
 class JobsTest(unittest.TestCase):
+    # For calls that end as soon as every job settles: only a slow computer waits this long.
+    SETTLE_LIMIT = 8
     TAKEOVER_EFFECT_ACTIONS = frozenset(("split", "move", "start", "prompt", "jail"))
 
     def setUp(self):
@@ -176,6 +183,15 @@ class JobsTest(unittest.TestCase):
                                  cwd=self.root, timeout=10, env=env)
         self.assertEqual(process.stderr, "", process.stderr)
         return process.returncode, json.loads(process.stdout)
+
+    def run_until(self, done, **kwargs):
+        """Run, then resume until done(saved jobs): a call ends at its limit, however little it launched."""
+        code, result = self.call(**kwargs)
+        limit = time.monotonic() + 30
+        while not done(self.state()["jobs"]):
+            self.assertLess(time.monotonic(), limit, "the launches did not finish")
+            code, result = self.call("resume", wait_seconds=1.2)
+        return code, result
 
     def events(self):
         return json.loads((self.root / "events.json").read_text())
@@ -418,7 +434,7 @@ class JobsTest(unittest.TestCase):
         policy["provider_admission"]["provider_caps"].update(codex=1, claude=1)
         self.policy.write_text(json.dumps(policy))
         self.configure(jobs={"job0": "working", "job1": "working", "job2": "working"})
-        _, result = self.call()
+        _, result = self.run_until(started_or_refused)
         self.assertEqual(result["provider_active"], {"codex": 1, "claude": 1})
         self.assertEqual([job["phase"] for job in result["jobs"]], ["submitted", "submitted", "pending"])
         self.assertEqual(result["jobs"][2]["admission_wait"]["provider"], "claude")
@@ -2424,7 +2440,7 @@ class JobsTest(unittest.TestCase):
 
     def test_mixed_batch_observes_each_launch_before_starting_the_next(self):
         self.write_jobs(5, ["ordinary", "deep_research", "deep_research", "ordinary", "ordinary"])
-        code, result = self.call(wait_seconds=1)
+        code, result = self.call(wait_seconds=self.SETTLE_LIMIT)
         self.assertEqual((code, result["batch_state"]), (0, "collected"))
         events = self.events()
         first_observe = next(i for i, event in enumerate(events) if event["action"] == "observe")
@@ -2446,7 +2462,10 @@ class JobsTest(unittest.TestCase):
         self.write_jobs(8, runtime="codex", concurrency=8, provider="codex", model="gpt-6-luna")
         self.configure(jobs={f"job{index}": "working" for index in range(4)})
 
-        _, result = self.call(wait_seconds=0.5)
+        # Stopping at the fourth start could miss a fifth: wait until the rest are refused too.
+        self.run_until(started_or_refused, wait_seconds=0.5)
+        # One more call with the slots full must not start another job.
+        _, result = self.call("resume", wait_seconds=0.2)
         direct_status = subprocess.run(
             [sys.executable, "-B", str(PACKAGE / "scripts/herdr-admission.py"),
              "status", "--provider", "codex"],
@@ -2481,7 +2500,7 @@ class JobsTest(unittest.TestCase):
         self.manifest.write_text(json.dumps(manifest))
         self.configure(jobs={"job0": "rate_limited_once"})
 
-        code, result = self.call(wait_seconds=1.2)
+        code, result = self.call(wait_seconds=self.SETTLE_LIMIT)
         state = self.state()
         job = state["jobs"][0]
         retries = [item for item in job["history"] if item["action"] == "rate_limit_retry"]
@@ -3243,7 +3262,7 @@ class JobsTest(unittest.TestCase):
     def test_ambiguous_split_is_not_replayed_and_other_job_finishes(self):
         self.write_jobs(2)
         self.configure(jobs={"job0": "split_unknown"})
-        code, result = self.call()
+        code, result = self.run_until(lambda jobs: jobs[1]["collection"] is not None)
         self.assertEqual(code, 6)
         self.assertIsNotNone(result["jobs"][1]["collection"])
         self.call("resume")
@@ -3262,7 +3281,7 @@ class JobsTest(unittest.TestCase):
     def test_failed_job_returns_partial_and_independent_jobs_continue(self):
         self.write_jobs(5)
         self.configure(jobs={"job0": "failed"})
-        code, result = self.call(wait_seconds=1)
+        code, result = self.call(wait_seconds=self.SETTLE_LIMIT)
         self.assertEqual((code, result["batch_state"]), (10, "partial"))
         self.assertTrue(result["collection_complete"])
         self.assertEqual(result["jobs"][4]["collection"]["outcome"], "complete")
@@ -3335,7 +3354,7 @@ class JobsTest(unittest.TestCase):
     def test_finite_jail_exits_release_slots_and_collect(self):
         self.write_jobs(5, ["deep_research"] * 5)
         self.configure(jobs={f"job{index}": "exited_jail" for index in range(5)})
-        code, result = self.call(wait_seconds=1)
+        code, result = self.call(wait_seconds=self.SETTLE_LIMIT)
         self.assertEqual((code, result["batch_state"], result["active_jobs"]), (0, "collected", 0))
         self.assertEqual(result["jobs"][4]["observed"]["state"], "exited")
         self.assertTrue(result["jobs"][4]["settled"])
