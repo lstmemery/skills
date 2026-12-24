@@ -566,7 +566,7 @@ def policy_record(value):
     )
     maximum = integer(value["max_concurrency"], "max_concurrency", 1, 64)
     integer(value["default_concurrency"], "default_concurrency", 1, maximum)
-    fields(value["routes"], ["ordinary", "deep_research", "shopping"], label="routes")
+    fields(value["routes"], ["ordinary", "deep_research"], label="routes")
     for name, route in value["routes"].items():
         fields(route, ["mode", "runtime"], label=f"route {name}")
         if route["mode"] not in ("agent", "jail"):
@@ -790,10 +790,11 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
                                 if "independent_validator" in job else None)
         scope = job_path_scope(job, job_id, manifest_path.parent)
         acceptance_tests = scope["acceptance_tests"]
+        if isinstance(job["task_kind"], str):
+            ensure_task_admitted(job["task_kind"], job_id)
         if not isinstance(job["task_kind"], str) or job["task_kind"] not in policy["routes"]:
-            invalid("task_kind must be ordinary, deep_research, or shopping")
+            invalid("task_kind must be ordinary or deep_research")
         task_class = identifier(job["task_class"], "task_class") if "task_class" in job else None
-        ensure_task_admitted(job["task_kind"], job_id)
         route = dict(policy["routes"][job["task_kind"]])
         prompt_transport = job.get("prompt_transport", "agent_prompt")
         if prompt_transport not in ("agent_prompt", "pane_text"):

@@ -254,6 +254,8 @@ class JobsTest(unittest.TestCase):
         spec = request["jobs"][0]
         spec["task_kind"] = task_kind
         if task_kind == "shopping":
+            # Simulate a checkpoint saved under the old advertised policy.
+            request["policy"]["routes"]["shopping"] = {"mode": "jail", "runtime": "codex"}
             spec["route"] = copy.deepcopy(request["policy"]["routes"]["shopping"])
             spec["kind"] = request["policy"]["runtime_kinds"][spec["route"]["runtime"]]
         job = state["jobs"][0]
@@ -468,6 +470,14 @@ class JobsTest(unittest.TestCase):
         self.assertIn("PREFERENCES.md", result["message"])
         self.assertFalse(self.run.exists())
         self.assertFalse((self.root / "events.json").exists())
+
+    def test_policy_lists_only_supported_routes_and_deep_research_remains_available(self):
+        policy = json.loads(POLICY.read_text())
+        self.assertEqual(set(policy["routes"]), {"ordinary", "deep_research"})
+        self.write_jobs(1, ["deep_research"])
+        code, result = self.call(preview=True)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["jobs"][0]["route"], {"mode": "jail", "runtime": "codex"})
 
     def test_resume_refuses_legacy_pending_shopping_checkpoint_without_launch_effects(self):
         self.call()
