@@ -142,10 +142,11 @@ For research or other work with no repository writes, create an ordinary output
 folder and supply any read-only source paths. A Git repository is unnecessary.
 If scope expands to repository writes, isolate them before proceeding.
 
-If Treehouse is unavailable, ordinary Git worktrees can meet the isolation
-contract when permitted; record their ownership and cleanup responsibility.
-They cannot be used as a managed repository-writer location until an equivalent
-lease record and verification adapter are available.
+A plain `git worktree add` without a lease record cannot be a managed
+repository-writer location; acquire a lease instead. `list`, `status`, and
+`release` handle only local Git leases, whose IDs are `git-worktree-` followed by
+32 lowercase hexadecimal digits. An older Treehouse lease ID is accepted only
+when an existing writer record is verified.
 Preserve work rather than silently share the primary checkout. A read-only
 reviewer may inspect a pinned candidate without another worktree, with output
 elsewhere and any checkout-changing commands separately isolated.
@@ -591,11 +592,13 @@ the skill's ordinary cleanup never sweeps unrelated work.
 
 Release a worktree only after preserving its outputs, settling review/feedback,
 and proving its code is safely retained or integrated under the task's authority.
-Dirty or unlanded changes remain held. Treehouse return can terminate lingering
-processes and reset files; condition it on the recorded lease identity when the
-installed version supports that guard. Never blindly repeat a destructive return
-or use force flags to bypass missing evidence. Pane closure alone is not worktree
-release. Inspect an ambiguous outcome before any retry.
+Dirty or unlanded changes remain held. The lease helper refuses to release an
+in-use, dirty, or unmerged worktree; `--force` overrides all three checks and can
+discard uncommitted files, so never use it to bypass missing evidence. An older
+Treehouse lease is outside the helper: `treehouse return` can terminate lingering
+processes and reset files, so check it against the recorded lease identity and
+never repeat it blindly. Pane closure alone is not worktree release. Inspect an
+ambiguous outcome before any retry.
 
 ## Missing CLI runtime registration
 
