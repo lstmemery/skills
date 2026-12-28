@@ -14,7 +14,7 @@ spec = importlib.util.spec_from_file_location("route_telemetry", ROOT / "scripts
 rt = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rt)
 
-LADDER = ROOT / "model-ladder.csv"
+LADDER = ROOT / "references/retired-model-ladder.csv"
 CANARY = "canary-" + "transcript-text"
 
 

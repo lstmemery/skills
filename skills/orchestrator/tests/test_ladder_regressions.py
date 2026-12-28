@@ -14,6 +14,7 @@ from herdr_jobs.model_ladder import billing_pool, load_ladder, provider_argument
 from herdr_jobs.records import JobError, prepare
 from herdr_jobs.transport import Deadline, NativeTransport, _codex_config, _native_model
 from herdr_jobs.records import digest
+from support import RETIRED_LADDER, ladder_policy_bytes
 
 
 class LadderRegressionTest(unittest.TestCase):
@@ -21,9 +22,9 @@ class LadderRegressionTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
         self.csv = self.root / "model-ladder.csv"
-        self.csv.write_bytes((PACKAGE / "model-ladder.csv").read_bytes())
+        self.csv.write_bytes(RETIRED_LADDER.read_bytes())
         self.policy = self.root / "policy.json"
-        self.policy.write_bytes((PACKAGE / "launch-policy.json").read_bytes())
+        self.policy.write_bytes(ladder_policy_bytes("model-ladder.csv"))
         (self.root / "task.md").write_text("task")
         self.base = {"job_id": "j", "name": "job", "task_kind": "ordinary",
                      "task_file": "task.md", "cwd": ".", "output_expectation": "answer",

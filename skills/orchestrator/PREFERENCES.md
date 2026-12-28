@@ -9,21 +9,22 @@ Current explicit user instructions take precedence.
 - Delegate substantive execution and review; keep coordination, task state, and
   user communication small. Prefer fast coordinators, with no exact model pinned, except Codex coordinators and drains (next rule).
 - Honor explicit model/effort requests. Change defaults only through an accepted
-  policy update backed by a task-class comparison. For ordinary workers, choose
-  the suitable starting level of the cost-conscious CSV ladder and escalate on
-  demonstrated failure; [model routing](references/model-routing.md) owns mechanics.
+  policy update backed by a task-class comparison or Matt's decision. For ordinary
+  workers, pick the fitting entry from the short model menu; Sol 6.2 is the default
+  because Matt has spare capacity (Matt 2026-12-28). Prefer the Claude entries when
+  Codex runs low. [Model routing](references/model-routing.md) owns mechanics.
   OpenCode Go is retired (cancelled 2026-12-06); never route to it. The
   [retired lane record](references/pi-go-lane.md) only documents saved requests.
 - Follow the executable [admission gates](references/admission-gates.md) for Astra approval, frontier effort caps, Codex quota, and dated exceptions.
 - "Work to exhaustion" means stop at 10% left in either Codex window, not 0: at the gate the coordinator also stops its own turns (no new rounds or polling), lets running workers finish, records state and wraps up. Run Codex coordinators and overnight drains on `gpt-6.2-sol` at `xhigh`, never the interactive host-Astra default, which stays for hand-started sessions (Matt 2026-12-06, 2026-12-12). Verify the effective model and effort before launch with the host's coordinator identity resolver (the local orchestration authority names it); worker admission is separate.
 - Pi is the default harness for host workers on Claude and Codex models (Matt
-  2026-12-28). The ladder names `pi` with provider `claude` or `codex`. A request
-  that names the Claude Code or Codex CLI keeps the ladder's model and effort on
+  2026-12-28). The menu names `pi` with provider `claude` or `codex`. A request
+  that names the Claude Code or Codex CLI keeps the menu's model and effort on
   that CLI. Jailed routes are unchanged.
 - "Luna agents" or "luna workers" means Pi with Codex `gpt-6-luna` at max effort,
-  pinned independently of the integer ladder through a complete explicit
-  tuple (`runtime: pi`, `provider: codex`); Luna max is no longer a ladder primary. Never translate this request
-  into Terra medium or a Claude fallback.
+  which is the menu's `luna` entry. Pin the complete tuple (`runtime: pi`,
+  `provider: codex`) when Matt asks by name. Never translate this request into
+  another model.
 - OMP (oh-my-pi) retired on 2026-12-07. Hold a new explicit `omp` request and
   report it; never send it to another harness. Saved OMP jobs keep their
   recorded identity. `pi` is a separate harness, never an alias for `omp`, and

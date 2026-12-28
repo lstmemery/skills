@@ -5,13 +5,12 @@ import sys
 import tempfile
 import unittest
 import shutil
-import difflib
 from unittest.mock import patch
 
 PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
-from support import isolate_admission_state
+from support import RETIRED_LADDER, isolate_admission_state, ladder_policy_bytes
 from herdr_jobs.admission import AdmissionStore
 from herdr_jobs.engine import Engine, task_telemetry
 from herdr_jobs.model_ladder import load_ladder, native_arguments, provider_arguments, select
@@ -43,9 +42,9 @@ class LadderTest(unittest.TestCase):
         jail_exports_patch.start()
         self.addCleanup(jail_exports_patch.stop)
         self.csv = self.root / "model-ladder.csv"
-        self.csv.write_bytes((PACKAGE / "model-ladder.csv").read_bytes())
+        self.csv.write_bytes(RETIRED_LADDER.read_bytes())
         self.policy = self.root / "policy.json"
-        self.policy.write_bytes((PACKAGE / "launch-policy.json").read_bytes())
+        self.policy.write_bytes(ladder_policy_bytes("model-ladder.csv"))
         (self.root / "task.md").write_text("Produce the assigned artifact.")
         self.manifest = self.root / "manifest.json"
         self.job = {"job_id": "route-test", "name": "Route test", "task_kind": "ordinary",
@@ -127,7 +126,7 @@ class LadderTest(unittest.TestCase):
             ({"writes_repository": False}, "repository_worktree requires writes_repository=true"),
             ({"acceptance_tests": []}, "named acceptance tests"),
             ({"independent_validator": None}, "independent_validator"),
-            ({"model_level": 1}, "outside the integer model ladder"),
+            ({"model_level": 1}, "and the integer model ladder"),
         ):
             with self.subTest(extra=extra), self.assertRaisesRegex(JobError, message):
                 self.local_lane(task_class="summary", **extra)
@@ -180,17 +179,6 @@ class LadderTest(unittest.TestCase):
         default = self.prepared()
         self.assertEqual(default["model_route"]["level"], 1)
         self.assertNotIn("0,", self.csv.read_text().splitlines())
-
-    def test_packaged_ladder_matches_documents_copy_when_present(self):
-        document_copy = Path("/home/deadhand/Documents/model-ladder.csv")
-        if not document_copy.exists():
-            self.skipTest(f"optional source copy not present: {document_copy}")
-        packaged = PACKAGE / "model-ladder.csv"
-        expected = packaged.read_text().splitlines(keepends=True)
-        actual = document_copy.read_text().splitlines(keepends=True)
-        diff = "".join(difflib.unified_diff(
-            expected, actual, fromfile=str(packaged), tofile=str(document_copy)))
-        self.assertEqual(actual, expected, f"model ladder copies have drifted:\n{diff}")
 
     def test_existing_admission_backoff_is_recorded_once_in_quota_telemetry(self):
         class ExistingBackoff:

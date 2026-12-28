@@ -550,8 +550,14 @@ def policy_record(value):
     from .pi_go_lane import validate_config
 
     fields(value, ["schema_version", "default_concurrency", "max_concurrency", "topology", "routes", "runtime_kinds"],
-           ["provider_admission", "jail_stream_idle_timeout_ms", "model_ladder", "local_lane", "pi_lane"])
+           ["provider_admission", "jail_stream_idle_timeout_ms", "model_menu", "model_ladder", "local_lane", "pi_lane"])
     version(value["schema_version"])
+    if "model_menu" in value:
+        if "model_ladder" in value:
+            invalid("policy must use model_menu or the retired model_ladder, not both")
+        menu = fields(value["model_menu"], ["csv", "default"], label="model_menu")
+        text(menu["csv"], "model menu CSV path", 4096)
+        identifier(menu["default"], "model menu default")
     if "model_ladder" in value:
         ladder = fields(value["model_ladder"], ["csv", "default_level"], label="model_ladder")
         text(ladder["csv"], "model ladder CSV path", 4096)
@@ -672,7 +678,7 @@ JOB_REQUIRED_FIELDS = ("job_id", "name", "task_kind", "task_file", "cwd", "outpu
                        "writes_repository")
 JOB_OPTIONAL_FIELDS = (
     "override", "repository_worktree", "repository_checkout", "worker_result", "task_class",
-    "model_level", "model_fallback", "escalation", "worker_mode", "mode",
+    "model_choice", "model_level", "model_fallback", "escalation", "worker_mode", "mode",
     "protected_paths", "editable_paths", "acceptance_tests", "required_context",
     "tracker_writes", "pi_lane", "local_lane", "independent_validator", "local_lane_scope",
     "prompt_transport", "dependencies", "mutation_targets", "remote_authority",
@@ -735,6 +741,7 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
     from .model_ladder import (HARNESS_ALIASES, billing_pool, complete_tuple,
                                load_ladder, select, validate_escalation,
                                validate_provider_harness)
+    from .model_menu import choose, load_menu
     from .review_jobs import expand_jobs
     # Defer records.py -> pi_go_lane.py -> records.py.
     from .pi_go_lane import select as select_pi_go
@@ -746,6 +753,14 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
 
     manifest_path = Path(manifest_path).absolute()
     policy = policy_record(load_json(policy_path))
+    menu_config = policy.get("model_menu")
+    menu = None
+    if menu_config is not None:
+        menu_bytes = read_regular(Path(policy_path).absolute().parent / menu_config["csv"], 65536)
+        menu = load_menu(menu_bytes, menu_config["default"])
+        # Pin the whole menu, including entries this manifest does not use.
+        menu_config["sha256"] = digest(menu_bytes)
+    # Policies saved before the menu still carry the retired ladder.
     ladder_config = policy.get("model_ladder")
     ladder_levels = None
     if ladder_config is not None:
@@ -821,8 +836,8 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
                 raise JobError("unavailable_capability", f"{job_id}: local_lane is not configured")
             task_class, local_scope = ensure_local_lane_admitted(
                 local_config, task_class, job.get("local_lane_scope"), job_id)
-            if any(key in job for key in ("model_level", "model_fallback", "escalation")):
-                invalid(f"{job_id}: local_lane is outside the integer model ladder")
+            if any(key in job for key in ("model_choice", "model_level", "model_fallback", "escalation")):
+                invalid(f"{job_id}: local_lane is outside the model menu and the integer model ladder")
             expected_tuple = {"runtime": "pi", "model": local_config["model"],
                               "provider": local_config["provider"], "effort": local_config["effort"]}
             actual_tuple = {key: override.get(key) if override is not None else None
@@ -866,6 +881,18 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
             if effort_runtime is not None:
                 validate_effort(effort_runtime, effort)
         selection = local_route_selection
+        if "model_choice" in job:
+            identifier(job["model_choice"], "model_choice")
+            if menu is None:
+                invalid("model_choice requires a model_menu policy")
+            if route["mode"] != "agent":
+                invalid("model_choice applies only to ordinary agents; preserve the jail route")
+            if pi_lane_opt_in:
+                invalid(f"{job_id}: model_choice and pi_lane are mutually exclusive")
+        if (menu is not None and not pi_lane_opt_in
+                and any(key in job for key in ("model_level", "model_fallback", "escalation"))):
+            invalid("the model ladder is retired: replace model_level, model_fallback and escalation "
+                    "with model_choice (" + ", ".join(entry["name"] for entry in menu) + ")")
         if "model_level" in job:
             integer(job["model_level"], "model_level", 1, 8)
         if "escalation" in job:
@@ -907,6 +934,21 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
             model = selection["model"]
             override = {"instruction": requested_override.get("instruction", "Approved temporary Pi Go lane"),
                         "effort": selection["effort"]}
+        if (route["mode"] == "agent" and menu is not None and not pi_lane_opt_in
+                and (explicit or "model_choice" in job or route["runtime"] is None)):
+            pin_fields = {key: override[key] for key in ("runtime", "model", "provider", "effort")
+                          if explicit and key in override}
+            # A complete tuple is the user's exact request and needs no menu entry.
+            if "model_choice" in job or len(pin_fields) < 4:
+                chosen = choose(menu, job.get("model_choice"), pin_fields)
+                route["runtime"] = chosen["runtime"]
+                model = chosen["model"]
+                if "model_choice" in job or not {"model", "effort"} & pin_fields.keys():
+                    selection = {**chosen, "menu_sha256": menu_config["sha256"]}
+                instruction = (override or {}).get("instruction", "Configured model menu selection")
+                override = {"instruction": instruction, "effort": chosen["effort"]}
+                if explicit:
+                    override.update({key: chosen[key] for key in ("runtime", "model", "provider")})
         if route["mode"] == "agent" and ladder_config is not None and not pi_lane_opt_in:
             use_ladder = not explicit and (route["runtime"] is None or "model_level" in job)
             if use_ladder:
@@ -1019,7 +1061,7 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
             prepared_job["independent_validator"] = independent_validator
         if override is not None:
             # Keep the completed tuple (including an effort filled from the
-            # ladder) in the durable request consumed by preflight/effects.
+            # menu) in the durable request consumed by preflight/effects.
             prepared_job["override"] = override
         if selection is not None:
             prepared_job["model_route"] = selection

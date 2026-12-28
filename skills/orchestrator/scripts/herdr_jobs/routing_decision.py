@@ -47,6 +47,8 @@ def decision_for(spec, policy):
             "difficulty_evidence": {"source": spec["task_file"],
                                     "summary": spec.get("output_expectation", "Assigned bounded work")},
             "sufficiency_reason": ("User's exact model/effort constraint" if {"model", "effort"} & pins.keys()
+                                   else f"Menu choice {selected['choice']}: {selected['use']}"
+                                   if selected.get("lane") == "model_menu"
                                    else "Cheapest compatible primary; no difficulty escalation"),
         }
     level = selected.get("level")
@@ -73,7 +75,7 @@ def decision_for(spec, policy):
             "difficulty_evidence": deepcopy(assessment["difficulty_evidence"]),
             "sufficiency_reason": assessment["sufficiency_reason"],
             "level": level, "choice": selected.get("choice", "explicit" if pins else "policy"),
-            "csv_sha256": policy.get("model_ladder", {}).get("sha256"),
+            "csv_sha256": policy.get("model_menu", policy.get("model_ladder", {})).get("sha256"),
             "escalation": deepcopy(escalation),
             "escalation_steps": assessment.get("escalation_steps", 1 if escalation else 0),
             "fallback": deepcopy(selected.get("fallback"))}

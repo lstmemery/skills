@@ -13,7 +13,7 @@ def task_telemetry(spec, resolved_model, provider):
     if spec.get("local_lane") is True:
         lane = "local_lane"
     elif selected:
-        lane = "model_ladder"
+        lane = "model_menu" if selected.get("lane") == "model_menu" else "model_ladder"
     elif any(key in override for key in ("runtime", "model", "provider", "effort")):
         lane = "explicit"
     else:

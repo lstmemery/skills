@@ -328,7 +328,7 @@ See the runnable [example manifest](../examples/manifest.json). UTF-8 JSON rejec
 | Record | Required fields | Optional fields |
 |---|---|---|
 | Manifest | `schema_version: 1`, `request_id: string`, `jobs: array` | `concurrency: integer`, `retry_override` |
-| Job | `job_id`, `name`, `task_kind`, `task_file`, `cwd`, `output_expectation`, `writes_repository: boolean` | `override`, `repository_worktree`, `repository_checkout`, `worker_result`, `task_class`, `model_level`, `model_fallback`, `worker_mode`, `protected_paths`, `editable_paths`, `acceptance_tests`, `required_context`, `tracker_writes`, `local_lane`, `independent_validator`, `local_lane_scope`, `review_of`, `review_kind`, `prior_head`, `candidate_branch`, `structured_brief`, `ticket_id` |
+| Job | `job_id`, `name`, `task_kind`, `task_file`, `cwd`, `output_expectation`, `writes_repository: boolean` | `override`, `repository_worktree`, `repository_checkout`, `worker_result`, `task_class`, `model_choice`, `routing_assessment`, `worker_mode`, `protected_paths`, `editable_paths`, `acceptance_tests`, `required_context`, `tracker_writes`, `local_lane`, `independent_validator`, `local_lane_scope`, `review_of`, `review_kind`, `prior_head`, `candidate_branch`, `structured_brief`, `ticket_id` |
 | Override | `instruction: string` | `runtime: string`, `model: string`, `provider: string`, `effort: string` |
 | Worker result | `task_id`, `assignment_revision` | none |
 
@@ -385,12 +385,10 @@ integration gate must still return `ready` before integration.
 
 Request/job identifiers contain 1–64 letters, digits, underscores or hyphens and begin with a letter or digit. Job IDs are unique within the batch. `task_kind` is `ordinary` or `deep_research`; the coordinator supplies it explicitly. Managed Herdr Jobs refuse `shopping`; use the host pane-command workflow documented in [PREFERENCES.md](../PREFERENCES.md), not an unmanaged `herdr agent start` workaround. Claude Code maps to runtime `claude-code` and Herdr kind `claude`; managed launch is available only after the live host contract lists `claude` following the verification steps in [host integration](host-integration.md). Until that binding is verified, the `unavailable_capability` refusal stands. Task paths and working directories resolve relative to the manifest. A job's output expectation states what useful work must be in its result.
 
-Ordinary jobs can select `model_level: 1` through `8`; omission uses the
-policy's CSV default unless a legacy ordinary runtime or explicit override is
-set. `model_fallback` requires an explicit level and exactly `reason` and
-`evidence`, as defined in [model routing](model-routing.md). These fields are
-refused on jail routes. Explicit tuple overrides win and cannot silently
-fallback. Preview includes effective provider, effort, and the pinned route;
+Ordinary jobs can set `model_choice` to a name from the model menu; omission uses
+the policy's default entry unless an ordinary runtime or explicit override is set.
+See [model routing](model-routing.md). The field is refused on jail routes.
+Explicit tuple overrides win and are never substituted. Preview includes effective provider, effort, and the pinned route;
 live preflight validates exact native model/provider/effort capabilities before
 any pane or worker is created.
 
@@ -401,9 +399,9 @@ Native dispatch uses the same manifest and launch boundary. See
 failed-preflight records, telemetry and parked-worker lease lifecycle.
 
 The `local_lane` flag is a deliberate opt-in for an ordinary host job outside
-the integer ladder. It requires the complete override tuple
+the model menu. It requires the complete override tuple
 `runtime: pi`, `provider: llama-local`, `model: qwen3.8-27b-uncensored`, and
-`effort: medium`; do not include `model_level`, fallback, or escalation fields.
+`effort: medium`; do not include `model_choice`.
 It also requires `task_class` from the policy allowlist: `triage`, `summary`,
 `contract_artifact`, `bounded_code_edit`, `inventory`, or
 `local_file_analysis`. A missing or unsupported class is refused during
@@ -456,7 +454,7 @@ does not modify shared Codex configuration.
 
 Every prepared job carries `worker_mode` (`literal` or `inferential`) and the
 default protected-path list. The mode changes how ambiguity is handled in the
-brief; it never changes the CSV ladder or routing. `acceptance_tests` are added
+brief; it never changes the model choice. `acceptance_tests` are added
 to the protected list automatically, and a declared `editable_paths` entry
 that overlaps any protected path is rejected before launch. Jailed jobs must
 also provide `required_context` entries with at least one test and one fixture;
@@ -670,7 +668,7 @@ it and names the path when it cannot. Inspect that path before another allocatio
 attempt. The helper never retries and emits a record only after allocation and
 verification succeed.
 
-Ordinary runtime/model/effort defaults come from the configured CSV ladder, as described in [model routing](model-routing.md). A legacy policy without the ladder still requires a settled ordinary runtime or explicit request override. The override instruction leads the worker prompt as the current user instruction. A runtime override on an `ordinary` job selects that Herdr-agent runtime. On a `deep_research` job it may only restate the policy runtime; naming a different one is refused (`decision_needed`) rather than converting the job out of its isolation route. When the user explicitly names another runtime for deep-research work, re-issue it as `task_kind: ordinary`. Exact unavailable runtimes/models produce an actionable failure, without substitution. Exact models are checked against discovery and pinned. Exact jail model selection is unsupported until its separate catalog is verified; omit the model for the jail runtime default. For admission, an explicit `provider` override wins; otherwise the provider comes from the resolved model ID prefix or the runtime ID. The model key is the resolved model ID, or `default` when no model was requested.
+Ordinary runtime/model/effort defaults come from the configured model menu, as described in [model routing](model-routing.md). A legacy policy without a menu or ladder still requires a settled ordinary runtime or explicit request override. The override instruction leads the worker prompt as the current user instruction. A runtime override on an `ordinary` job selects that Herdr-agent runtime. On a `deep_research` job it may only restate the policy runtime; naming a different one is refused (`decision_needed`) rather than converting the job out of its isolation route. When the user explicitly names another runtime for deep-research work, re-issue it as `task_kind: ordinary`. Exact unavailable runtimes/models produce an actionable failure, without substitution. Exact models are checked against discovery and pinned. Exact jail model selection is unsupported until its separate catalog is verified; omit the model for the jail runtime default. For admission, an explicit `provider` override wins; otherwise the provider comes from the resolved model ID prefix or the runtime ID. The model key is the resolved model ID, or `default` when no model was requested.
 
 ## State and recovery
 

@@ -25,7 +25,7 @@ A structured assignment starts with this required **brief core**: one fenced
 [worker brief template](worker-brief.md). Replace every placeholder before dispatch. The block is the only
 place for task identity, repository binding, `cwd`, output directory, and path
 scope; prose must not restate them. `worker_mode` is a prompt contract and does
-not select or change the model ladder route.
+not select or change the model.
 
 Declaration schema 1 has exactly these fields; unknown fields and duplicate
 JSON keys are invalid:

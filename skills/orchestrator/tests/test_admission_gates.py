@@ -14,7 +14,7 @@ sys.path.insert(0, str(PACKAGE / "scripts"))
 
 from herdr_jobs.admission import AdmissionStore
 from herdr_jobs.admission_gates import JAIL_DEFAULT_MODEL, QuotaProbe, approval_token, launch_context, preview_token
-from herdr_jobs.model_ladder import load_ladder
+from herdr_jobs.model_menu import load_menu
 from herdr_jobs.records import JobError
 
 
@@ -112,11 +112,10 @@ class AdmissionGatesTest(unittest.TestCase):
                     self.store.acquire("codex", model, "host", 4, "request", launch_context=context)
         self.assertEqual(self.store.status()["active_count"], 0)
 
-    def test_every_astra_in_the_ladder_is_gated_on_the_host(self):
+    def test_every_astra_on_the_menu_is_gated_on_the_host(self):
         self.healthy_quota()
-        levels = load_ladder(PACKAGE / "model-ladder.csv")
-        astra = {choice["model"] for level in levels.values() for choice in level.values()
-                 if "astra" in choice["model"]}
+        menu = load_menu((PACKAGE / "model-menu.csv").read_bytes(), "sol")
+        astra = {entry["model"] for entry in menu if "astra" in entry["model"]}
         self.assertTrue(astra)
         for model in astra | {JAIL_DEFAULT_MODEL}:
             spec = {"route": {"mode": "agent", "runtime": "codex"}, "model": model,

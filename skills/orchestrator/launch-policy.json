@@ -38,9 +38,9 @@
     "copilot": "copilot",
     "grok": "grok"
   },
-  "model_ladder": {
-    "csv": "model-ladder.csv",
-    "default_level": 1
+  "model_menu": {
+    "csv": "model-menu.csv",
+    "default": "sol"
   },
   "local_lane": {
     "model": "qwen3.8-27b-uncensored",

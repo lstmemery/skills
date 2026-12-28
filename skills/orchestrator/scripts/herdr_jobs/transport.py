@@ -457,8 +457,8 @@ class NativeTransport:
                 matches = [item["id"] for item in matched_items]
                 if len(set(matches)) != 1:
                     raise JobError("unavailable_capability", f"exact model unavailable or ambiguous: {requested}; "
-                                   "restore exact model discovery or request the configured same-level fallback "
-                                   "with this evidence; aliases are not proof of an exact version")
+                                   "restore exact model discovery or choose another menu entry; "
+                                   "aliases are not proof of an exact version")
                 selected_item = matched_items[0]
                 if runtime == "claude-code":
                     efforts = selected_item.get("efforts")
@@ -480,8 +480,8 @@ class NativeTransport:
                 effort = requested_effort
                 if effort not in efforts:
                     raise JobError("unavailable_capability", f"Pi/{provider}/{model} cannot preserve effort {effort}; "
-                                   "native Pi would clamp it. Restore exact effort support or select the same-level "
-                                   "configured fallback with unavailable evidence; no silent downgrade")
+                                   "native Pi would clamp it. Restore exact effort support or choose another "
+                                   "menu entry; no silent downgrade")
         return {"session_id": host_endpoint, "models": models, "binding": self.binding}
 
     def pi_model_efforts(self, provider, model):

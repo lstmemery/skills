@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Read-only route-telemetry report: attempts, grades and cost per ladder level.
+"""Read-only route-telemetry report: attempts, grades and cost per menu choice.
 
 Discovers managed herdr-jobs runs (state.json) for one cohort under a runs
 root and joins, per attempt: the job's provider/model/effort (state.json),
 the coordinator grade (coordinator-grades.json), the launcher telemetry
 (workers/<job>/<attempt>/telemetry.json), optional coordinator observations
 (model-observations/<attempt>.json) and any disposition.json whose
-task_id equals the job id. Model and effort are mapped to a ladder level with
-model-ladder.csv; unknown or ambiguous combinations are "unmapped".
+task_id equals the job id. Attempts are grouped by the recorded menu
+choice. Attempts from before the menu (2026-12-28) are grouped by the ladder
+level they recorded, or mapped with the retired ladder CSV; unknown or
+ambiguous combinations are "unmapped".
 
 Output is sanitized counts only (no prompts, transcripts, result text, paths,
 or config values). The runs tree is opened for reading only; the report is
@@ -32,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULT_RUNS_ROOT = Path("/home/deadhand/.local/share/orchestrator/runs")
-DEFAULT_LADDER = Path(__file__).resolve().parents[1] / "model-ladder.csv"
+DEFAULT_LADDER = Path(__file__).resolve().parents[1] / "references/retired-model-ladder.csv"
 PRUNE_DIRS = {"worktrees", "wt", "worktree", ".git", "node_modules", "__pycache__"}
 MAX_JSON_BYTES = 16 * 1024 * 1024
 MAX_DEPTH = 8
@@ -71,11 +73,11 @@ def load_ladder(path):
 
 def map_level(ladder, model, effort, recorded=None):
     pairs, primary = ladder
+    if type(recorded) is int and 1 <= recorded <= 8:
+        return recorded
     candidates = pairs.get((model, effort), [])
     if not candidates:
         return UNMAPPED
-    if type(recorded) is int and recorded in candidates:
-        return recorded
     if (model, effort) in primary:
         return primary[(model, effort)]
     if len(candidates) == 1:
@@ -180,6 +182,16 @@ def job_level_hint(spec):
     return None
 
 
+def menu_choice(route, spec):
+    """Return the menu entry this attempt used, or None for older routes."""
+    selected = spec.get("model_route") if isinstance(spec.get("model_route"), dict) else {}
+    for record in (route, selected):
+        choice = record.get("choice")
+        if record.get("lane") == "model_menu" and isinstance(choice, str) and SAFE_ID.match(choice):
+            return choice
+    return None
+
+
 def attempt_state(grade, collection_outcome, current):
     if not current:
         return "failed"  # superseded by a later attempt of the same job
@@ -261,7 +273,7 @@ def collect_session(state_path, ladder):
                 "serving": serving, "provider_fallback_observed": fallback,
                 "coordinator_fallback": route.get("choice") == "fallback",
                 "job_id": job_id, "index": index, "attempt_id": attempt_id, "current": current,
-                "level": map_level(ladder, model, effort, recorded),
+                "level": menu_choice(route, spec) or map_level(ladder, model, effort, recorded),
                 "provider": provider if provider and SAFE_WORD.match(provider) else "unknown",
                 "outcome": attempt_state(current_grade, collection.get("outcome"), current),
                 "minutes": minutes,
@@ -295,7 +307,9 @@ def empty_level():
 
 
 def level_sort(level):
-    return (1, 0) if level == UNMAPPED else (0, level)
+    if level == UNMAPPED:
+        return (2, 0)
+    return (1, level) if isinstance(level, int) else (0, level)
 
 
 def per_accepted(total, accepted):
@@ -433,9 +447,9 @@ def render_markdown(report):
         f"- Provider fallbacks observed on {obs['provider_fallback_observed']} attempts. "
         f"Coordinator fallback routes on {obs['coordinator_fallback']}. Counts may overlap.",
         "- Missing observations cannot rule out a one-turn substitution.", "",
-        "## Per ladder level", ""]
+        "## Per menu choice (numbers are retired ladder levels)", ""]
     if report["levels"]:
-        out += ["| level | attempts | accepted | rework | rejected | failed | ungraded | wall-clock min "
+        out += ["| choice | attempts | accepted | rework | rejected | failed | ungraded | wall-clock min "
                 "| min per accepted | attempts per accepted |",
                 "|---|---|---|---|---|---|---|---|---|---|"]
         for row in report["levels"]:
@@ -446,13 +460,13 @@ def render_markdown(report):
                            + ("" if row["duration_complete"] else "*"), apa=fmt(row["attempts_per_accepted"]), **row))
         out += ["", "Definitions: failed = a superseded earlier attempt, or a current attempt whose collection "
                 "outcome is failed/blocked with no grade; ungraded = current attempt with no coordinator "
-                "grade. Minutes per accepted counts every attempt at the level (accepted, rework, rejected, "
-                "failed) in the numerator; n/a means no accepted result at that level. Wall-clock minutes "
-                "are agent run time, not tokens or money. A * marks a level where some attempts have no recorded "
+                "grade. Minutes per accepted counts every attempt in the row (accepted, rework, rejected, "
+                "failed) in the numerator; n/a means no accepted result in that row. Wall-clock minutes "
+                "are agent run time, not tokens or money. A * marks a row where some attempts have no recorded "
                 "duration, so its minutes are a lower bound."]
         token_rows = [r for r in report["levels"] if r["tokens"] or r["cost"]]
         if token_rows:
-            out += ["", "### Recorded tokens and cost", "", "| level | tokens | tokens per accepted | cost | cost per accepted |",
+            out += ["", "### Recorded tokens and cost", "", "| choice | tokens | tokens per accepted | cost | cost per accepted |",
                     "|---|---|---|---|---|"]
             for row in token_rows:
                 out.append(f"| {row['level']} | {row['tokens'] or 'not recorded'} | {fmt(row['tokens_per_accepted'])} "
@@ -460,7 +474,7 @@ def render_markdown(report):
         dispo = [r for r in report["levels"] if r["dispositions"]]
         if dispo:
             out += ["", "### Dispositions joined by task id (counts)", ""]
-            out += [f"- level {r['level']}: {r['dispositions']}" for r in dispo]
+            out += [f"- {r['level']}: {r['dispositions']}" for r in dispo]
     else:
         out.append("No managed attempts found for this cohort.")
     out += ["", "## Single worker versus fan-out", ""]

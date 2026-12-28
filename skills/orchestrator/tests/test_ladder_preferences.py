@@ -1,4 +1,4 @@
-"""Named Luna requests stay pinned after Luna max leaves the ladder."""
+"""Named Luna requests stay pinned as a complete tuple."""
 
 import json
 from pathlib import Path
@@ -21,8 +21,8 @@ class LadderPreferencesTest(unittest.TestCase):
         )
         guidance = " ".join(luna_guidance.split())
         self.assertIn("Pi with Codex `gpt-6-luna` at max effort", guidance)
-        self.assertIn("pinned independently of the integer ladder", guidance)
-        self.assertIn("Never translate this request into Terra medium or a Claude fallback", guidance)
+        self.assertIn("Pin the complete tuple", guidance)
+        self.assertIn("Never translate this request into another model", guidance)
 
     def test_named_luna_max_request_remains_explicit_outside_ladder(self):
         with tempfile.TemporaryDirectory() as directory:

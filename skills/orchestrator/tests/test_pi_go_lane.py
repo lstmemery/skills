@@ -12,6 +12,7 @@ sys.path.insert(0, str(PACKAGE / 'scripts'))
 
 from herdr_jobs.records import JobError, prepare
 from herdr_jobs.routing_decision import validate_decision
+from support import ladder_policy_bytes
 import test_transport
 
 
@@ -25,8 +26,7 @@ class PiGoLaneTest(unittest.TestCase):
                     'task_file': 'task.md', 'cwd': str(self.root),
                     'output_expectation': 'Summary', 'writes_repository': False}
         self.policy = self.root / 'policy.json'
-        config = json.loads((PACKAGE / 'launch-policy.json').read_text())
-        config['model_ladder']['csv'] = str(PACKAGE / 'model-ladder.csv')
+        config = json.loads(ladder_policy_bytes())
         config['pi_lane']['enabled'] = True
         self.policy.write_text(json.dumps(config))
         self.assessment = {'task_class': 'summary',
@@ -74,7 +74,7 @@ class PiGoLaneTest(unittest.TestCase):
             with self.subTest(values=values), self.assertRaises(JobError):
                 self.request(**{'pi_lane': True, 'routing_assessment': self.assessment, **values})
         self.policy = PACKAGE / 'launch-policy.json'
-        with self.assertRaisesRegex(JobError, 'disabled'):
+        with self.assertRaisesRegex(JobError, 'disabled|model_ladder policy'):
             self.request(pi_lane=True, model_level=1)
         self.assertEqual(self.request()['jobs'][0]['provider'], 'codex')
 

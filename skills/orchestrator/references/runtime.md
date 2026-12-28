@@ -32,14 +32,14 @@ avoid expanding this task into unrelated host provisioning.
 
 ## Models and quotas
 
-For ordinary agents, select the default/level through
+For ordinary agents, pick the menu entry through
 [model routing](model-routing.md); explicit user pins win. Keep jail defaults
-outside that ladder. Before passing a model, use
+outside that menu. Before passing a model, use
 `orchestrator models <runtime> --json --compact` or the selected harness's live
 equivalent. Match requested labels to returned IDs/aliases; preserve provider-native
 values. Resolve latest/default through returned metadata, not version-name sorting.
-Partial discovery is incomplete evidence. An unavailable exact model requires a
-configured fallback or a reported blocker.
+Partial discovery is incomplete evidence. An unavailable exact model requires
+another menu entry or a reported blocker.
 
 When preferences depend on usage, inspect `orchestrator limits --json --compact`
 or the provider's available read-only equivalent. Unknown limits are not exhausted.
@@ -174,8 +174,8 @@ status line is absent.
 
 ## Opt-in local Pi route
 
-The local Qwen route is an explicit ordinary host route outside the numbered
-ladder. It requires a throwaway repository worktree, active user service
+The local Qwen route is an explicit ordinary host route outside the model
+menu. It requires a throwaway repository worktree, active user service
 `llama-server.service`, at least 2048 MiB free GPU memory, one shared
 `llama-local` admission lease, an allowlisted `task_class`, an explicit safe
 `local_lane_scope`, and an independent output validator. The direct launcher

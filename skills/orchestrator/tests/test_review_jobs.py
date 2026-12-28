@@ -468,7 +468,7 @@ class ReviewJobsTests(unittest.TestCase):
                                         "pane_id": pane_id})
         state_path.write_text(json.dumps(state))
         held = self.admission("acquire", "--provider", reviewer["provider"],
-                              "--model", reviewer["admission_model"],
+                              "--model", reviewer["admission_model"], "--effort", "high",
                               "--lease-id", reviewer["admission_lease_id"],
                               "--run-id", run_id or state["request"]["request_id"])
         self.assertTrue(held["admitted"])

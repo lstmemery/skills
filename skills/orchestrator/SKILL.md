@@ -16,7 +16,7 @@ defaults and permissions. Use [preferences](PREFERENCES.md) and the Herdr
 references for dispatch and admission. Preserve explicit pins and permission
 boundaries, and independently verify collected output.
 
-For an independent Herdr assignment, start with the [managed job contract](references/managed-jobs.md#contract), [starting level](references/model-routing.md#choose-the-best-fit-starting-level) and [pre-dispatch checklist](references/workers.md#pre-dispatch-checklist). Apply the admission gates, resolve prerequisites and allowed effects, and use `scripts/herdr-jobs.py`. Read the sections for the chosen harness, special data dependencies and mutation targets as applicable. For recovery or escalation, use the model routing section for that operation.
+For an independent Herdr assignment, start with the [managed job contract](references/managed-jobs.md#contract), [model menu](references/model-routing.md#choose-from-the-menu) and [pre-dispatch checklist](references/workers.md#pre-dispatch-checklist). Apply the admission gates, resolve prerequisites and allowed effects, and use `scripts/herdr-jobs.py`. Read the sections for the chosen harness, special data dependencies and mutation targets as applicable. For recovery or a stronger model, use the model routing section for that operation.
 
 Plain prose briefs are supported. For a structured brief use [the template](references/worker-brief.md), set `structured_brief: true` and use the [validation contract](references/workers.md#pre-launch-brief-validation).
 Preview offline before live control (paths below are relative to this skill):

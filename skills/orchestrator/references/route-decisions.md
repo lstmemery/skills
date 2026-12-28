@@ -24,18 +24,18 @@ external Herdr CLI directly is outside the supported dispatch contract.
 Preparation compiles a `route_decision` for each job from the coordinator's
 manifest. The record binds the job ID and task digest to the requested pin
 dimensions, resolved model/provider/harness/effort, task class, difficulty
-source and summary, sufficiency reason, ladder level/choice, CSV hash, fallback
-observation and escalation evidence/count. `requested_override` preserves the
+source and summary, sufficiency reason, menu choice and CSV hash. The level,
+fallback and escalation fields stay null for menu jobs and hold the evidence of
+runs saved under the retired ladder. `requested_override` preserves the
 submitted override before completion. A resolved tuple is never evidence that
 the user requested those model and effort values.
 
-The coordinator selects the best-fit starting level. For a starting level above
-1 without explicit model/effort pins, supply a task-specific assessment. No
-prior failure is required for initial selection:
+The coordinator picks a menu entry with `model_choice`. An assessment is optional and
+records why the entry fits:
 
 ```json
 {
-  "model_level": 4,
+  "model_choice": "opus",
   "task_class": "interview",
   "routing_assessment": {
     "task_class": "interview",
@@ -43,31 +43,19 @@ prior failure is required for initial selection:
       "source": "task.md",
       "summary": "The assignment requires resolving conflicting owner requirements."
     },
-    "sufficiency_reason": "Terra medium fits this bounded synthesis task."
+    "sufficiency_reason": "Opus fits this synthesis across conflicting sources."
   }
 }
 ```
 
-Initial selection records zero escalation steps. Without an assessment, a
-level-1 assignment records its supplied task file and
-output expectation as the bounded-work evidence. An escalation records its
-failure source/summary and expected improvement. This is coordinator testimony,
-not an automated claim that the model is sufficient. `escalation_steps` must
-be at most two; the coordinator records the cumulative count for the assignment.
-The existing structured escalation validator still requires a concrete failure,
-and rejects quota/operational failures as a reason to increase capacity.
-Implementation escalations require a reasoning failure.
+Without an assessment, the record cites the supplied task file, the output
+expectation and the entry's stated use. This is coordinator testimony, not an
+automated claim that the model is sufficient.
 
-An explicit model or effort stays authoritative. A harness/provider-only pin
-selects the cheapest compatible configured tuple without adding model/effort
-fields to the user override. Either CSV column may satisfy the initial constraint
-(`choice: constraint` when it comes from the fallback column); this does not
-claim that another provider failed or authorize an operational fallback. If
-that constrained choice is above level 1, require a per-task starting assessment
-or evidence of an actual escalation.
-Thus “use Claude for five interviews” cannot silently become five Opus-high
-assignments. Unsupported combinations are holds; the helper never invents a
-tuple. Operational fallback still requires its same-level structured observation.
+An explicit model or effort stays authoritative. A harness/provider-only pin selects
+the first matching menu entry without adding model/effort fields to the user
+override, so “use Claude for five interviews” gives Sonnet and not five Opus
+assignments. Unsupported combinations are holds; the helper never invents a tuple.
 
 The live adapter recompiles and compares the decision before discovery. It
 publishes batch capability proof only after every required model is discovered.
@@ -116,6 +104,6 @@ requires that record on `start --route-decision DECISION.json`. It validates the
 fixed local policy tuple, task digest and scope, discovers the exact Pi model
 offline before effects, and checks the shared lease before resetting the pane,
 starting Pi or submitting the prompt. Its native launch telemetry retains the
-decision and lease. It remains outside the integer ladder and cannot replace a
+decision and lease. It remains outside the menu and cannot replace a
 held ordinary assignment. External non-Herdr launch tools are outside this
 supported dispatch contract.

@@ -14,7 +14,7 @@ from unittest.mock import patch
 PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
-from support import isolate_admission_state
+from support import isolate_admission_state, ladder_policy_bytes
 from herdr_jobs.admission import AdmissionStore
 from herdr_jobs.admission_service import AdmissionService
 from herdr_jobs.adapters import NativeHerdrAdapter
@@ -38,7 +38,8 @@ class RouteDecisionTest(unittest.TestCase):
         isolate_admission_state(self, self.root / "admission")
         (self.root / "task.md").write_text("Interview the owner about one bounded decision.")
         self.manifest = self.root / "manifest.json"
-        self.policy = PACKAGE / "launch-policy.json"
+        self.policy = self.root / "ladder-policy.json"
+        self.policy.write_bytes(ladder_policy_bytes())
         self.job = {"job_id": "interview", "name": "Interview", "task_kind": "ordinary",
                     "task_file": str(self.root / "task.md"), "cwd": str(self.root),
                     "output_expectation": "One interview report", "writes_repository": False,

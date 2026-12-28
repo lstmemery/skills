@@ -1,8 +1,21 @@
 """Shared test environment helpers."""
 
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
+
+
+PACKAGE = Path(__file__).resolve().parents[1]
+RETIRED_LADDER = PACKAGE / "references/retired-model-ladder.csv"
+
+
+def ladder_policy_bytes(csv=RETIRED_LADDER):
+    """Return the packaged policy as it was saved before the menu replaced the ladder."""
+    policy = json.loads((PACKAGE / "launch-policy.json").read_text())
+    del policy["model_menu"]
+    policy["model_ladder"] = {"csv": str(csv), "default_level": 1}
+    return json.dumps(policy).encode()
 
 
 def install_quota_fixture(bin_dir):

@@ -25,7 +25,7 @@ FIXTURE_PATHS = {
     "skills": (
         f"{SKILLS_TESTS}/fixtures/**/*",
         f"{SKILLS_TESTS}/driver.py", f"{SKILLS_TESTS}/fake_host.py", f"{SKILLS_TESTS}/support.py",
-        "skills/orchestrator/launch-policy.json", "skills/orchestrator/model-ladder.csv",
+        "skills/orchestrator/launch-policy.json", "skills/orchestrator/model-menu.csv",
         "tests/compatibility/*.py", "tests/compatibility/fixtures/**/*",
     ),
     "agents": (

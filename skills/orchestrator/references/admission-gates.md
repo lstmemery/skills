@@ -74,7 +74,7 @@ the route stays pending in `ORDER` until the coordinator acts. While a run has a
 job held by policy, the heartbeat adds no further backlog for that provider. A backlog route must be a
 full tuple (`runtime`, `provider`, `model`, `effort`). For a partial one the
 heartbeat guesses the provider from `provider`, else `runtime`, else `codex`,
-while the helper completes it from the ladder, so it may be skipped while another
+while the helper completes it from the menu, so it may be skipped while another
 provider is held, or added and held although its own provider already is.
 
 `jail-runner.py` accepts only the fixed default command that managed admission

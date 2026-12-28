@@ -219,8 +219,9 @@ For each enrolled run root, the current script:
    run root, writes `add-<job-id>.json` for one managed `add`, and retains
    `add-<job-id>.out`. The manifest preserves `request.concurrency` and reads
    the explicit route from `backlog/route-<job-id>.json`; without that file it
-   defaults to Codex `gpt-6-luna`, provider `codex`, effort `low`, with the
-   instruction `Ladder level 1 default (no route file).`. It sets
+   defaults to the Codex CLI with `gpt-6.2-sol`, provider `codex`, effort `high`, with
+   the instruction `Menu default (no route file).`. It stays on that CLI because the
+   heartbeat reads its quota and capacity banners. It sets
    `writes_repository: false`, with output and worktree editable paths plus
    nonempty entries from `backlog/editable-<job-id>.txt`. Routes and briefs must
    already be authorized; these files cannot grant authority or replace a

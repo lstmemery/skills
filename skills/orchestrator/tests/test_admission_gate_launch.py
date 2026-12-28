@@ -40,7 +40,7 @@ class AdmissionGateLaunchTest(unittest.TestCase):
         fixture = self.jobs
         fixture.write_jobs(1, provider="codex", effort="max")
         policy = json.loads(fixture.policy.read_text())
-        del policy["model_ladder"]
+        del policy["model_menu"]
         fixture.policy.write_text(json.dumps(policy))
         code, refused = fixture.call()
         self.assertEqual(code, 5, refused)
@@ -95,17 +95,11 @@ class AdmissionGateLaunchTest(unittest.TestCase):
         self.assertEqual(code, 5, refused)
         self.assertFalse((fixture.root / "events.json").exists())
 
-    def test_ladder_fallback_to_host_astra_needs_the_preview_token(self):
+    def test_menu_choice_of_host_astra_needs_the_preview_token(self):
         fixture = self.jobs
         manifest = json.loads(fixture.manifest.read_text())
         del manifest["jobs"][0]["override"]
-        manifest["jobs"][0].update(
-            model_level=8,
-            routing_assessment={"task_class": "research", "sufficiency_reason": "Fixture.",
-                                "difficulty_evidence": {"source": "fixture", "summary": "Hard fixture."}},
-            model_fallback={"reason": "unavailable", "evidence": {
-                "source": "fixture", "observed_at": "2026-11-24T00:00:00Z",
-                "error": {"kind": "unavailable", "message": "Provider returned 503", "code": "503"}}})
+        manifest["jobs"][0]["model_choice"] = "astra"
         fixture.manifest.write_text(json.dumps(manifest))
         code, preview = fixture.call(preview=True)
         self.assertEqual(code, 0, preview)

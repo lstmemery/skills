@@ -60,7 +60,7 @@ class JobsTest(unittest.TestCase):
         self.context_fixture.write_text('{"fixture": true}\n')
         self.policy = self.root / "policy.json"
         self.policy.write_bytes(POLICY.read_bytes())
-        (self.root / "model-ladder.csv").write_bytes((PACKAGE / "model-ladder.csv").read_bytes())
+        (self.root / "model-menu.csv").write_bytes((PACKAGE / "model-menu.csv").read_bytes())
         self.manifest = self.root / "manifest.json"
         self.fixture = self.root / "fixture.json"
         self.write_jobs(1)
@@ -1868,7 +1868,7 @@ class JobsTest(unittest.TestCase):
                     self.configure(jobs={"job0": "missing"})
                     store.release(job["admission_lease_id"])
                     store.acquire(job["provider"], job["admission_model"], job["admission_lease_id"],
-                                  cap=4, run_id="offline-other-run")
+                                  cap=4, run_id="offline-other-run", launch_context=job["spec"])
                 before = store.status()["leases"]
                 closes = sum(e["action"] == "workspace_close" for e in self.events())
 
@@ -3470,14 +3470,14 @@ class JobsTest(unittest.TestCase):
                 self.assertFalse((self.root / "events.json").exists())
                 self.assertFalse(self.run.exists())
 
-    def test_ordinary_default_uses_cheapest_ladder_level(self):
+    def test_ordinary_default_uses_the_menu_default(self):
         manifest = json.loads(self.manifest.read_text())
         del manifest["jobs"][0]["override"]
         self.manifest.write_text(json.dumps(manifest))
         code, result = self.call(preview=True)
         self.assertEqual(code, 0)
         self.assertEqual((result["jobs"][0]["model"], result["jobs"][0]["effort"]),
-                         ("gpt-6-luna", "low"))
+                         ("gpt-6.2-sol", "high"))
 
     def test_override_instruction_leads_the_worker_prompt(self):
         self.call()

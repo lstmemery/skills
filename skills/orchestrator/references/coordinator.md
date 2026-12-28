@@ -33,11 +33,11 @@ linked artifacts.
 ## Select the branch
 
 For ordinary work, read [model routing](model-routing.md) before
-assignment. Choose the best-fit starting level from the executable CSV ladder.
+assignment. Pick the fitting entry from the executable model menu.
 The [Pi / OpenCode Go lane](pi-go-lane.md) is retired; hold new requests for it.
-Pin explicit requests, escalate only on demonstrated failure, and use only
-the same-level configured fallback with concrete availability/quota evidence.
-Keep research and shopping jail defaults outside the ladder.
+Pin explicit requests, and choose a stronger entry for a retry only after a
+demonstrated reasoning failure. Keep research and shopping jail defaults outside
+the menu.
 
 For independent ordinary-agent and jail-agent jobs in an authorized Herdr host
 session, use [managed jobs](managed-jobs.md). Use the existing runtime operations

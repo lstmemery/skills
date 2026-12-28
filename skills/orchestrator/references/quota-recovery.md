@@ -51,12 +51,12 @@ redacted status excerpt and runtime as the evidence.
    pinned route and assignment, subject to the mutation-reconciliation fence
    below. Both paths consume the same single recovery budget.
 3. If the reset is unknown, unavailable, or the primary remains exhausted,
-   when a reset cannot be awaited, the only quota fallback is the exact same-level configured model in
-   `model-ladder.csv`, with concrete limit evidence and the normal explicit
-   fallback fields. Treat that as one new attempt with a fresh directory,
+   when a reset cannot be awaited, the only quota fallback is one menu entry from the other
+   provider pool, chosen by the coordinator with the limit evidence recorded.
+   Treat that as one new attempt with a fresh directory,
    provider admission, and the same assignment revision. Explicit user-pinned
-   routes do not fall back without new user authorization. Never escalate a
-   reasoning level to solve quota exhaustion. Do not do both the continuation
+   routes do not fall back without new user authorization. Never choose a stronger
+   model from the exhausted pool to solve quota exhaustion. Do not do both the continuation
    and fallback for the same observed stall; once either path is used, further
    recovery needs coordinator disposition or user direction.
 
@@ -194,7 +194,7 @@ generation, exact live worker handles and last observations, pending decisions,
 and one next action per task. It must not claim an automatic wake or restart.
 
 Continue coordination only after the recorded reset on the same session, or
-use the configured same-level coordinator fallback when concrete quota evidence
+use a coordinator from the other provider pool when concrete quota evidence
 and the active routing policy allow it. A replacement coordinator is a
 persistent successor: follow [successor.md](successor.md), including a
 generation-specific acknowledgment and transfer by the retiring owner. The
@@ -206,11 +206,11 @@ the ownership gap and durable resume instruction as specified by the
 successor procedure. Human takeover is the authority when no retiring owner can
 transfer control.
 
-One reset wait or one same-level fallback is the entire automatic quota
+One reset wait or one other-pool fallback is the entire automatic quota
 recovery budget for that stalled owner. After it is consumed, stop and record a
 blocked state with evidence; further retries require an explicit coordinator
 or user decision. Human approval remains required for any provider/model change
-outside the configured same-level fallback.
+outside the model menu.
 
 ## Reconcile mutations before managed quota recovery
 

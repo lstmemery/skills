@@ -1,54 +1,56 @@
-# Cost-conscious model routing
+# Model routing
 
-Read before selecting an ordinary worker's level, fallback, or escalation.
+Read before choosing an ordinary worker's model or changing it after a failure.
 The [admission gates](admission-gates.md) enforce launch approval, effort ceilings,
 the Codex quota floor, and dated exceptions across managed and native dispatch.
-[model-ladder.csv](../model-ladder.csv) is the executable tuple authority, copied
-from the user's `~/Documents/model-ladder.csv`, synchronized on 2026-11-12
-for the approved Terra update. The [launch policy](../launch-policy.json)
-references that packaged file. Level 1 is the compatibility default when a
-manifest omits a level, not the coordinator's required starting choice. Future
-CSV changes are reviewable repository changes; synchronize the Documents copy
-when an approved ladder change is applied, and do not maintain a second tuple
-table in prose or edit runtime defaults.
-The source and packaged copies drifted before 2026-10-25. The
-`test_packaged_ladder_matches_documents_copy_when_present` regression test
-compares them when `/home/deadhand/Documents/model-ladder.csv` is available,
-and reports a unified diff on drift; it skips when that optional local copy is
-absent (such as in CI).
-On 2026-12-28 Matt moved the Claude tuples to Sonnet 5.6 and Opus 5.6 and the level-8
-fallback to `gpt-6.3-astra`, without a local comparison. Since then every tuple runs in Pi: provider `codex` maps to Pi's
-`openai-codex` and `claude` to `claude-bridge`, which runs Claude Code through the
-Agent SDK. Both keep their shared billing pool, quota floor and Astra approval. A
-`runtime` pin of `codex` or `claude` selects that CLI with the same model and effort.
-OpenCode Go is outside the primary/fallback CSV and has no active route. The
-subscription was cancelled on 2026-12-06 and its
-[opt-in Pi lane](pi-go-lane.md) was retired on 2026-12-07.
 
-## Choose the best-fit starting level
+[model-menu.csv](../model-menu.csv) is the executable authority for model, effort,
+harness and provider. The [launch policy](../launch-policy.json) names the file and
+the default entry. Do not keep a second table in prose. Print the menu with:
 
-Choose the level best suited to the assignment up front; do not require a
-level-1 attempt first. Deterministic tool operations need no agent. Luna covers
-cheap, bounded work; Terra low through high covers the middle; Sol high/xhigh
-covers complex implementation and diagnosis. Level 8 remains the existing
-ceiling. These are routing hypotheses to validate against acceptance checks,
-not guarantees inferred from model names or a composite benchmark.
+```sh
+python3 scripts/model-route.py
+```
 
-For Matt's network/router floor and hard host diagnosis or review default,
-apply the local authority named in [SKILL.md](../SKILL.md#authority). Opus 5.6
-at high effort maps to Herdr level 8. Its exact Astra fallback requires the
-evidence and approval below. When both routes are unavailable, a permitted
-`gpt-6.2-sol` xhigh deviation is a new level-7 assignment with its own
-admission checks and routing rationale. Consider Opus xhigh only for a
-specific unresolved check and only if the harness supports an authorized
-route for it. The ordinary ladder stops at level 8.
+On 2026-12-28 Matt retired the eight-level ladder for this menu, with Sol as the
+default. New jobs that carry `model_level`, `model_fallback` or `escalation` are
+refused. Runs saved under a ladder policy still load. The last ladder is kept in
+[retired-model-ladder.csv](retired-model-ladder.csv) for those runs and for
+telemetry history.
 
-Set `model_level` and record a per-task `routing_assessment` with task class,
-difficulty source/summary, and sufficiency reason for an unpinned starting
-choice above level 1. Initial selection needs no invented failure evidence;
-its escalation count is zero. See [route decisions](route-decisions.md).
-Trial level 2 for sign-sensitive derivations and technical-paper audits, and
-require an independent recomputation before relying on the result.
+Every entry runs in Pi: provider `codex` maps to Pi's `openai-codex` and `claude`
+to `claude-bridge`, which runs Claude Code through the Agent SDK. Both keep their
+shared billing pool, quota floor and Astra approval. A `runtime` pin of `codex` or
+`claude` selects that CLI with the same model and effort. OpenCode Go has no active
+route; its [opt-in Pi lane](pi-go-lane.md) is retired.
+
+## Choose from the menu
+
+Read the assignment, then set `model_choice` to the entry whose stated use fits.
+Omit it for the default. A choice needs no prior failure and no evidence record.
+Add a `routing_assessment` when the reason will not be obvious to a reviewer. See
+[route decisions](route-decisions.md). Deterministic tool operations need no agent.
+
+- Spare capacity is a reason to use a stronger model, and not a reason to launch
+  more workers.
+- Read both pools before a batch (`quota-axi`). When either Codex window is low or
+  is being used faster than it refills, choose the Claude entries. At the quota
+  floor the gate refuses Codex and the coordinator must choose.
+- `astra` still needs Matt's approval token for each host launch. The default and
+  unnamed pins never select it.
+- For Matt's network/router floor and the hard host diagnosis or review default,
+  apply the local authority named in [SKILL.md](../SKILL.md#authority). Both map to
+  `opus`. If it is unavailable, use `sol` at xhigh effort and report the deviation.
+- Require an independent recomputation before relying on sign-sensitive
+  derivations or technical-paper audits, whichever entry produced them.
+
+After a concrete reasoning failure, choose a stronger entry or raise the effort for
+the retry, at most twice before rescoping. Record what failed and reuse the existing
+investigation, artifacts and worktree. Reconcile the old worker's terminal state
+first. A quota stall, a slow worker or a missing file is not a reasoning failure.
+Inspect the full patch, run `git diff --check`, and run every acceptance test
+whichever model did the work. Do not launch parallel probes to find out which model
+works.
 
 An explicit user model, effort, provider, or harness remains pinned by dimension.
 Record only the requested dimensions in `override`, together with the user's
@@ -61,17 +63,14 @@ OMP (oh-my-pi) retired on this installation on 2026-12-07: hold a new explicit
 jobs keep their recorded identity. `pi` is a separate, available harness and
 never an alias for `omp`.
 
-For an unpinned worker, choose and set `model_level` to an integer 1–8;
-omission selects level 1 unless an older policy explicitly sets an ordinary
-runtime. An instruction-only override preserves that instruction and still
-uses the ladder.
-The helper pins the CSV hash, requested tuple, native aliases, and effective
-choice. Preview a direct route without launching or writing state:
+A pin narrows the menu. A provider or harness pin takes the first matching entry,
+an effort pin replaces that entry's effort, and a complete tuple needs no entry.
+`model_choice` may be combined with an effort or CLI pin; a conflicting pin holds.
+The helper pins the menu hash, requested tuple, native aliases, and effective
+choice. Preview one choice without launching or writing state:
 
 ```sh
-python3 scripts/model-route.py --level 6
-python3 scripts/model-route.py --level 4 --fallback-reason rate_limit \
-  --evidence 'Primary Codex reported its usage-limit banner; reset recorded in run state'
+python3 scripts/model-route.py --choice opus
 ```
 
 The returned argv contains only model/provider/effort arguments. It is not
@@ -100,22 +99,6 @@ API keys and tokens are not passed to Pi. Each request declares `local_lane_scop
 `destructive_actions` all false; configured MCP tools and extensions stay
 available under the user's settings and must remain within this scope.
 
-Escalate at most one level per demonstrated failure, with at most two upward
-steps per assignment before rescoping with the coordinator. Record the previous
-level, failure/check evidence, next level, and expected improvement. Reuse the
-existing investigation, artifacts, and worktree. Reconcile the old worker's
-terminal state before retrying. For implementation work, raise a level only
-after a concrete reasoning failure. Inspect the full patch, run
-`git diff --check`, and run every acceptance test at every level. A failing
-check or a harder task label alone is not a reasoning failure. Do not launch
-expensive parallel probes merely to guess which model might work; split only
-independently useful work that fits the budget.
-Explicit user requests can select any level immediately and remain fixed.
-
-The user's approximate 2× cost increase per level is an ordering heuristic.
-Do not derive dollar prices, token budgets, or quota sizes from it. Codex and Claude are the
-subscription pools. Preserve observed remaining capacity in each pool.
-
 ## Calibration by model and harness
 
 These are local routing hypotheses for the installed fleet, not capability
@@ -128,38 +111,27 @@ registry, context packet, retries, checks, latency, and cost.
 |---|---|---|
 | Claude Code + Opus 5.6 orchestrator | Complete handoffs, hooks/permission rules, high effort for synthesis | Start high; compare with xhigh on a fixed regression set when a specific synthesis failure warrants it. |
 | Codex + gpt-6.2-sol orchestrator | Outcome-first brief, transport-bound IDs, deterministic trace checks | Use high for ordinary orchestration; promote to xhigh only for measured high-risk synthesis or debugging. |
-| Codex CLI + gpt-6-luna low | Literal mode, short context packet, exact fields, one or two named checks | Retain low only after exact-ID, schema-recovery, and forbidden-edit cases pass; raise on ambiguity or cross-file effects. |
-| Codex CLI + gpt-6-luna medium | Same authority boundary with a bounded tool loop | Keep for cheap bounded tasks whose external checks pass. |
-| Codex CLI + gpt-6.1-terra low/medium/high | Scoped implementation or investigation with explicit acceptance checks | Compare against replaced Luna and Sol routes on acceptance, retries, elapsed time, and observed quota use; choose the best-fit effort up front. |
-| Codex CLI + gpt-6.2-sol high/xhigh | Multi-file implementation with explicit protected paths and acceptance tests | Use high as baseline; reserve xhigh for difficult diagnosis or targeted review after a cheaper pass exposes real uncertainty. |
-| Claude Code + Sonnet 5.6 | Complete subagent prompt, allowlist, max-turn bound, and acceptance checks | Start medium/high for routine implementation or exploration; promote to Opus for unresolved ambiguity or long-horizon synthesis. |
-| Claude Code + Opus 5.6 worker | Hard diagnosis or independent review with deterministic oracle | Start high; test xhigh only when a specific unresolved check justifies the added effort. |
+| Pi + gpt-6-luna max | Literal mode, short context packet, exact fields, one or two named checks | Keep for bounded tasks whose external checks pass; move to Sol on ambiguity or cross-file effects. |
+| Pi + gpt-6.2-sol high/xhigh | Multi-file implementation with explicit protected paths and acceptance tests | Use high as baseline; reserve xhigh for difficult diagnosis or targeted review. |
+| Pi + Sonnet 5.6 | Complete subagent prompt, allowlist, max-turn bound, and acceptance checks | Start medium/high for routine implementation or exploration; promote to Opus for unresolved ambiguity or long-horizon synthesis. |
+| Pi + Opus 5.6 worker | Hard diagnosis or independent review with deterministic oracle | Start high; test xhigh only when a specific unresolved check justifies the added effort. |
 | Jailed Codex + gpt-6.3-astra xhigh | Required-context manifest with exact quotes, source roles, and an external evaluator | Xhigh is suitable for deep evidence chains; use a cheaper extractor before synthesis when that reduces cost without weakening evidence. |
 | omp / oh-my-pi (retired on this installation; saved jobs only) | Validate installed task-agent metadata, effort mapping, structured output, and isolation policy | Use cheap roles for literal slices and slower roles for inference only after the configured ceiling and retry behavior are verified. |
 
-Worker mode stays explicit in every brief and never selects a ladder level.
-Use ambiguity, cross-file impact, and conflicting evidence to select the
-initial level. Subsequent escalation requires the demonstrated failure evidence
-described above; confidence or extra tokens alone are not promotion evidence.
+Worker mode stays explicit in every brief and never selects a model. Use ambiguity,
+cross-file impact, and conflicting evidence to choose.
 
-Use `gpt-6.2-sol` for Codex levels 6 and 7 at high and xhigh effort, respectively.
+## Quota and unavailable models
 
-## Fallback and quota evidence
-
-Use only the CSV's fallback at the selected level when the primary is concretely
-unavailable, rate limited, or exhausted. The managed job must include its explicit
-`model_level` and `model_fallback` with exactly `reason` (`unavailable`,
-`rate_limit`, or `exhausted`) and nonempty `evidence`. The coordinator is
-responsible for the evidence's truth. Unknown quota, slowness, poor output,
-missing supervision, or a generic timeout does not authorize fallback.
-Fallback is a deliberate new assignment attempt; the helper does not switch
-harnesses or replay an ambiguous launch automatically. It rejects fallback
-alongside explicit tuple pins; obtain a new user instruction to change a pin.
+If the chosen model is unavailable, rate limited or exhausted, choose another menu
+entry as a deliberate new assignment attempt, normally one from the other pool. The
+helper does not switch models or replay an ambiguous launch automatically. A user's
+pin changes only with a new user instruction.
 
 Inspect available read-only limits/reset snapshots and record source/time.
 Unknown usage remains unknown. A capacity admission wait is not exhaustion.
 Honor Retry-After and reset times; use the existing bounded 60-second default
-when a concrete rate-limit signal lacks metadata. A fallback uses its own pool's
+when a concrete rate-limit signal lacks metadata. The other pool has its own
 admission and backoff, and may wait too. For observed pool-wide exhaustion,
 record a wildcard backoff (quote `*` to prevent shell expansion):
 
@@ -176,8 +148,7 @@ Older alias-keyed leases migrate on read; colliding alias backoffs retain the
 later reset. Older policies with different caps for aliases use the stricter
 cap. Pool exhaustion blocks every model in that pool; model-specific rate limits
 continue to block only that model. Never treat switching harnesses as new
-quota. Quota stalls never raise the ladder level: wait for reset/backoff or use
-only the evidenced same-level fallback.
+quota.
 
 ## Evidence and task telemetry
 
@@ -187,7 +158,7 @@ be checked, report the absence as unknown. Apply this gate to worker briefs as
 well as coordinator summaries.
 
 The managed coordinator writes one `telemetry.json` per task attempt. Its
-versioned route record has `lane`, `level`, `choice`, `model`, `effort`,
+versioned route record has `lane`, `level` (null since the menu), `choice`, `model`, `effort`,
 `harness`, and `provider`; the task record also has `started_at`, `ended_at`,
 `continuation_count`, `continuation_reasons`, `quota_signals`, a
 `coordinator_grade` slot that remains `pending`, and `independent_validation`.
@@ -200,7 +171,7 @@ reason, and local-lane completion records the independent validator result.
 ### Serving model observations
 
 Keep the requested pins and resolved effort in the original launch decision.
-A coordinator fallback is a new route with `choice: fallback`. A provider
+A provider
 substitution can happen within an attempt. Preserve the same permissions,
 destinations and data boundaries. A safeguard refusal is neither a quota
 event nor permission to reroute. Record the affected check and continue
@@ -228,7 +199,7 @@ records inform evaluation only. They cannot authorize a launch or a grade.
 
 ## Native contracts and capability gaps
 
-`claude` is the CSV harness alias for runtime `claude-code`, Herdr kind `claude`.
+`claude` is the menu's harness alias for runtime `claude-code`, Herdr kind `claude`.
 Its managed start requires the verified host binding, exact model/effort
 discovery or the operator-attested `claude_exact_catalog` in
 [host integration](host-integration.md), and the Claude admission pool.
@@ -239,15 +210,15 @@ live host contract or authorize a manual fallback launch.
 `opencode go` maps to native provider `opencode-go`, and every OpenCode Go tuple
 must use Pi. Pi passes `--provider opencode-go`; it passes models unchanged with
 `--model` and efforts with `--thinking`. Codex/OpenCode Go combinations are
-rejected while loading the ladder and preparing an explicit request. Preflight
+rejected while loading the menu and preparing an explicit request. Preflight
 rejects them before host discovery. The transport also rejects them before any
 Herdr action, and native argument construction fails closed on such a mapping.
 Explicit Codex routes through other custom providers remain blocked until a
 provider-specific exact-model discovery adapter is verified.
 
-OpenCode Go is retired from the packaged ladder. Generic Pi discovery and
+OpenCode Go is not on the menu. Generic Pi discovery and
 provider/harness validation remain available for explicit routes and saved
-runs; their regression tests use fixture CSVs rather than active ladder rows.
+runs; their regression tests use fixture CSVs.
 Pi discovery uses its native offline model table, disambiguated by provider.
 The helper additionally checks installed SDK model effort metadata composed
 with its native, credential-blind `models.json` loader; a model that clamps
@@ -257,21 +228,15 @@ capability gaps rather than assumed upgrades.
 
 Codex discovery accepts both the older flat model catalog and current
 `runtimes[].models` catalog. Claude's installed discovery may be partial and
-contain only `opus`/`sonnet` aliases. That does not verify the CSV's exact
+contain only `opus`/`sonnet` aliases. That does not verify the menu's exact
 Claude versions: hold the affected choice until a complete exact runtime catalog
 or the operator-attested exact host catalog is verified. A missing attestation
 leaves partial alias discovery refused; an existing attestation must be well
-formed and list the requested model/effort. Level 8 host recovery to the
-configured `gpt-6.3-astra` fallback requires the existing fallback evidence,
-exact model discovery, and explicit user permission for a host Astra worker.
-Without that permission, consider the ordinary host Sol route in
-[preferences](../PREFERENCES.md) as a new assignment if it fits the user's
-constraints and admission rules. Levels 1–7 keep their Codex primaries; an
-unavailable Claude fallback is a gap, not permission to invent another route.
+formed and list the requested model/effort.
 
 ## Preserved routes and migration
 
-The ladder applies only to ordinary host agents. Deep research keeps jailed
+The menu applies only to ordinary host agents. Deep research keeps jailed
 Codex `gpt-6.3-astra` at xhigh effort and its independent source/claim check and
 privacy guard. The jail default must still be confirmed at admission; exact
 jail model discovery remains outside the managed adapter. Shopping keeps
@@ -281,9 +246,9 @@ an explicit ordinary assignment as documented in preferences. No host access
 from inside a jail is introduced. `jail-agent` defaults to the `codex` harness;
 saved OMP jobs keep their recorded `omp` harness identity.
 
-Policies without `model_ladder` retain their schema-v1 runtime selection
+Policies without `model_menu` or `model_ladder` retain their schema-v1 runtime selection
 contract. Existing explicit manifests and saved runs remain pinned; resume
-never reselects a level. New runs and additions pin the full CSV hash so later
+never reselects a model. New runs and additions pin the full CSV hash so later
 CSV drift conflicts rather than changing an existing fleet. Shared settings
 and credentials require separate reviewable proposals; prefer native arguments
 scoped to the selected run. User code inspection and approval boundaries apply

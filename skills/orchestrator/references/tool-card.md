@@ -27,34 +27,17 @@ python3 scripts/herdr-jobs.py run --manifest request.json \
   --policy launch-policy.json --run-dir RUN_DIR --preview
 ```
 
-## Escalate from recorded evidence
+## Choose a model
 
-Choose the best-fit starting level with `model_level` and a per-task
-`routing_assessment` (see [route decisions](route-decisions.md)); an initial
-choice above level 1 needs no prior failure. For a subsequent escalation to
-level 2, the following records a concrete reasoning failure from the prior
-level. Higher jumps also require `"authorization": "user"`.
+Omit `model_choice` for the default, or name the menu entry that fits the job:
 
 ```json
-{
-  "model_level": 2,
-  "escalation": {
-    "previous_level": 1,
-    "failure": {
-      "kind": "failure",
-      "category": "reasoning",
-      "source": "review.md",
-      "observed_at": "2026-10-19T10:00:00Z",
-      "summary": "The level 1 analysis contradicted the supplied API contract."
-    },
-    "expected_improvement": "Resolve the contract contradiction with a source-grounded implementation."
-  }
-}
+{"model_choice": "opus"}
 ```
 
-Add these fields to a normal job and run the same `run --preview` command above.
-The evidence must describe an observed failure, not anticipated difficulty;
-operational and quota failures do not authorize a model-level escalation.
+`python3 scripts/model-route.py` prints the menu. Add the field to a normal job and
+run the same `run --preview` command above. See
+[model routing](model-routing.md#choose-from-the-menu).
 
 ## Add and validate
 
