@@ -241,7 +241,7 @@ to jailed Pi with `gpt-6.3-astra` at xhigh, with the same independent
 source/claim check and privacy guard. The exact jailed route must be attested
 at admission; the helper does not discover an in-jail model catalog. Shopping
 uses the [direct Pi jail route](jail-routing.md#direct-jail-launches) with
-`claude-opus-5-6` at high and is not a managed task kind. Keep the harness
+the same model and effort and is not a managed task kind. Keep the harness
 explicit for direct launches and preserve explicit Codex policies and saved
 runs. A non-jail route requires an explicit ordinary assignment; a jailed
 worker never reaches outward to the host.

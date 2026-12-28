@@ -29,10 +29,10 @@ Current explicit user instructions take precedence.
   report it; never send it to another harness. Saved OMP jobs keep their
   recorded identity. `pi` is a separate harness, never an alias for `omp`, and
   ordinary Pi stays available.
-- Deep research uses jailed Pi with `gpt-6.3-astra` at xhigh. Shopping uses
-  the direct Pi jail route with `claude-opus-5-6` at high. Preserve explicit
-  pins; never substitute. Read [jail routing](references/jail-routing.md)
-  before either route.
+- Deep research and shopping both use jailed Pi with `gpt-6.3-astra` at xhigh
+  (shopping since 2026-12-28). Shopping launches directly, not as a managed
+  job. Preserve explicit pins; never substitute. Read
+  [jail routing](references/jail-routing.md) before either route.
 - Give absolute paths for every file/folder in reports, task cards, and decision
   docs; never relative or `~`-elided paths (Matt 2026-10-24).
 - Use a new Herdr pane and workspace for each worker, preserve user focus, and

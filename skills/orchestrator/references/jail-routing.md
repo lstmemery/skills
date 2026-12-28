@@ -6,8 +6,8 @@ remain in [preferences](../PREFERENCES.md); this file describes launch mechanics
 `jail-agent` is the fish entry point. `codex-jail-agent` is its executable
 adapter; despite the name, it forwards arguments for Pi as well as Codex.
 Select the harness explicitly rather than relying on the installed fish
-function's default. Deep research uses Pi with `gpt-6.3-astra` at xhigh;
-shopping uses the direct Pi route with `claude-opus-5-6` at high. Preserve
+function's default. Deep research and shopping both use Pi with
+`gpt-6.3-astra` at xhigh; shopping always uses the direct route. Preserve
 explicit harness, model, and effort requests; hold the launch if the exact
 selection cannot be verified. Do not substitute a different route.
 Research workers keep their worker contract, including the mandatory
@@ -75,14 +75,14 @@ with `@` is prompt text rather than a Pi attachment. These fish examples
 read the brief before launching:
 
 ```fish
-# Deep research
+# Deep research or shopping
 set brief (string collect --no-trim-newlines < BRIEF.md)
 and codex-jail-agent --harness pi -p --model gpt-6.3-astra --thinking xhigh -- "Task brief:
 $brief"
 ```
 
 ```fish
-# Shopping, or an authorized direct Opus 5.6 assignment
+# Only when Opus 5.6 is explicitly requested
 set brief (string collect --no-trim-newlines < BRIEF.md)
 and codex-jail-agent --harness pi -p --model claude-opus-5-6 --thinking high -- "Task brief:
 $brief"
@@ -90,8 +90,8 @@ $brief"
 
 Verify that the installed adapter forwards `--` and the single prompt to
 jailed Pi unchanged. If it does not, stop; do not remove `--` or retry on the
-bare host harness. Workers read exported inputs under `/ctx` or `/work`, as
-listed in the brief.
+bare host harness. Workers read inputs under `/ctx` only, as listed in the
+brief; the jail instructions refuse inputs staged elsewhere under `/work`.
 
 In the brief, declare deliverables as flat files under `/work/out/<run-id>-*`.
 Have the worker write `/work/out/.runs/<run-id>/result.json` last, with
