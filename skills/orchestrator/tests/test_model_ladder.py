@@ -21,14 +21,14 @@ import test_transport
 
 
 EXPECTED = [
-    (("gpt-6-luna", "low", "codex", "codex"), ("claude-sonnet-5-5", "low", "claude", "claude")),
-    (("gpt-6-luna", "medium", "codex", "codex"), ("claude-sonnet-5-5", "medium", "claude", "claude")),
-    (("gpt-6.1-terra", "low", "codex", "codex"), ("claude-sonnet-5-5", "medium", "claude", "claude")),
-    (("gpt-6.1-terra", "medium", "codex", "codex"), ("claude-sonnet-5-5", "high", "claude", "claude")),
-    (("gpt-6.1-terra", "high", "codex", "codex"), ("claude-sonnet-5-5", "medium", "claude", "claude")),
-    (("gpt-6.2-sol", "high", "codex", "codex"), ("claude-sonnet-5-5", "medium", "claude", "claude")),
-    (("gpt-6.2-sol", "xhigh", "codex", "codex"), ("claude-sonnet-5-5", "high", "claude", "claude")),
-    (("claude-opus-5-5", "high", "claude", "claude"), ("gpt-6-astra", "high", "codex", "codex")),
+    (("gpt-6-luna", "low", "pi", "codex"), ("claude-sonnet-5-6", "low", "pi", "claude")),
+    (("gpt-6-luna", "medium", "pi", "codex"), ("claude-sonnet-5-6", "medium", "pi", "claude")),
+    (("gpt-6.1-terra", "low", "pi", "codex"), ("claude-sonnet-5-6", "medium", "pi", "claude")),
+    (("gpt-6.1-terra", "medium", "pi", "codex"), ("claude-sonnet-5-6", "high", "pi", "claude")),
+    (("gpt-6.1-terra", "high", "pi", "codex"), ("claude-sonnet-5-6", "medium", "pi", "claude")),
+    (("gpt-6.2-sol", "high", "pi", "codex"), ("claude-sonnet-5-6", "medium", "pi", "claude")),
+    (("gpt-6.2-sol", "xhigh", "pi", "codex"), ("claude-sonnet-5-6", "high", "pi", "claude")),
+    (("claude-opus-5-6", "high", "pi", "claude"), ("gpt-6.3-astra", "high", "pi", "codex")),
 ]
 
 
@@ -320,7 +320,7 @@ class LadderTest(unittest.TestCase):
             fallback = {"reason": reason, "evidence": self.fallback_evidence(reason)}
             job = self.prepared(model_level=7, escalation=self.escalation(7), model_fallback=fallback)
             self.assertEqual((job["model_route"]["level"], job["model"], job["override"]["effort"]),
-                             (7, "claude-sonnet-5-5", "high"))
+                             (7, "claude-sonnet-5-6", "high"))
             self.assertEqual(job["model_route"]["fallback"], fallback)
         for fallback in ({"reason": "unknown", "evidence": "No quota snapshot"},
                          {"reason": "exhausted", "evidence": ""},

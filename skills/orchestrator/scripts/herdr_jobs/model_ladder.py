@@ -10,12 +10,15 @@ from .records import (JobError, fields, integer, invalid, read_regular, text,
 
 HARNESS_ALIASES = {"claude": "claude-code"}
 PROVIDER_ALIASES = {"opencode go": "opencode-go", "openai-codex": "codex",
-                    "claude-code": "claude"}
+                    "claude-code": "claude", "claude-bridge": "claude"}
+# Pi's own provider ID for each billing pool, and the vendor CLI that serves the same pool.
+PI_PROVIDERS = {"codex": "openai-codex", "claude": "claude-bridge"}
+VENDOR_CLIS = {"codex": "codex", "claude": "claude-code"}
 TUPLE_FIELDS = ("model", "effort", "harness", "provider")
 CSV_FIELDS = ["level", *[f"{choice}_{key}" for choice in ("primary", "fallback")
                          for key in TUPLE_FIELDS]]
 SUPPORTED_PAIRS = {("codex", "codex"), ("pi", "opencode-go"), ("pi", "codex"),
-                   ("claude-code", "claude")}
+                   ("pi", "claude"), ("claude-code", "claude")}
 
 
 def billing_pool(provider):
@@ -143,6 +146,10 @@ def complete_tuple(levels, level, pins, policy_runtime=None):
             requested = levels[candidate_level][choice]
             runtime = HARNESS_ALIASES.get(requested["harness"], requested["harness"])
             provider = billing_pool(requested["provider"])
+            if runtime == "pi" and normalized.get("runtime") == VENDOR_CLIS.get(provider):
+                # An explicit vendor CLI keeps the ladder's model and effort.
+                runtime = normalized["runtime"]
+                requested = {**requested, "harness": "claude" if runtime == "claude-code" else runtime}
             candidate = {"model": requested["model"], "effort": requested["effort"],
                          "runtime": runtime, "provider": provider}
             if all(candidate[key] == value for key, value in normalized.items()):
@@ -218,7 +225,8 @@ def provider_arguments(runtime, provider):
         native = "openai" if billing_pool(provider) == "codex" else billing_pool(provider)
         return ["-c", f'model_provider="{native}"']
     if runtime == "pi" and provider is not None:
-        native = "openai-codex" if billing_pool(provider) == "codex" else billing_pool(provider)
+        pool = billing_pool(provider)
+        native = PI_PROVIDERS.get(pool, pool)
         return ["--provider", native]
     return []
 

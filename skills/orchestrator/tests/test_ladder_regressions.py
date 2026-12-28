@@ -10,7 +10,7 @@ from unittest.mock import patch
 PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "scripts"))
 
-from herdr_jobs.model_ladder import load_ladder, select
+from herdr_jobs.model_ladder import billing_pool, load_ladder, provider_arguments, select
 from herdr_jobs.records import JobError, prepare
 from herdr_jobs.transport import Deadline, NativeTransport, _codex_config, _native_model
 from herdr_jobs.records import digest
@@ -48,7 +48,21 @@ class LadderRegressionTest(unittest.TestCase):
     def test_partial_pin_is_completed_from_one_tuple(self):
         job = self.prepare(override={"instruction": "pin effort", "effort": "xhigh"})
         self.assertEqual((job["model"], job["provider"], job["route"]["runtime"],
-                          job["override"]["effort"]), ("gpt-6.2-sol", "codex", "codex", "xhigh"))
+                          job["override"]["effort"]), ("gpt-6.2-sol", "codex", "pi", "xhigh"))
+
+    def test_vendor_cli_pin_keeps_the_ladder_model_and_effort(self):
+        for runtime, resolved in (("codex", ("gpt-6-luna", "codex", "codex", "low")),
+                                  ("claude", ("claude-sonnet-5-6", "claude", "claude-code", "low"))):
+            with self.subTest(runtime=runtime):
+                job = self.prepare(override={"instruction": "Use this CLI", "runtime": runtime})
+                self.assertEqual(tuple(job["route_decision"]["resolved"][key]
+                                       for key in ("model", "provider", "runtime", "effort")), resolved)
+
+    def test_pi_native_providers_cover_both_plans(self):
+        self.assertEqual(provider_arguments("pi", "codex"), ["--provider", "openai-codex"])
+        self.assertEqual(provider_arguments("pi", "claude"), ["--provider", "claude-bridge"])
+        self.assertEqual(billing_pool("claude-bridge"), "claude")
+        self.assertEqual(_native_model("pi", "claude-bridge/claude-opus-5-5", "claude"), "claude-opus-5-5")
 
     def test_pi_catalog_identity_is_stripped_only_for_selected_provider(self):
         self.assertEqual(_native_model("pi", "opencode-go/mimo-v2.6-pro", "opencode-go"),

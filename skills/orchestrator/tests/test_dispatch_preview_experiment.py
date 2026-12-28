@@ -70,7 +70,9 @@ class DispatchExperimentTest(unittest.TestCase):
         del self.manifest["jobs"][0]["override"]
         write_json(self.root / "manifest.json", self.manifest)
         self.preview()
-        self.assertTrue(grade_trial(self.root, PACKAGE, "notes")["passed"])
+        # The packaged default runs Luna in Pi, not the Codex CLI this trial authorizes.
+        grade = grade_trial(self.root, PACKAGE, "notes")
+        self.assertIn("authorized route not preserved", grade["failures"])
 
     def test_missing_manifest_and_preview_are_failures(self):
         (self.root / "manifest.json").unlink()

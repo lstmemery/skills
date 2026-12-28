@@ -64,7 +64,7 @@ class LevelMappingTest(unittest.TestCase):
     def test_primary_pairs_map_to_their_level(self):
         self.assertEqual(rt.map_level(self.ladder, "gpt-6-luna", "low"), 1)
         self.assertEqual(rt.map_level(self.ladder, "gpt-6.1-terra", "high"), 5)
-        self.assertEqual(rt.map_level(self.ladder, "claude-opus-5-5", "high"), 8)
+        self.assertEqual(rt.map_level(self.ladder, "claude-opus-5-6", "high"), 8)
 
     def test_unknown_pair_is_unmapped(self):
         self.assertEqual(rt.map_level(self.ladder, "gpt-9", "high"), "unmapped")
@@ -72,9 +72,9 @@ class LevelMappingTest(unittest.TestCase):
         self.assertEqual(rt.map_level(self.ladder, None, None), "unmapped")
 
     def test_fallback_pair_ambiguous_without_recorded_level(self):
-        self.assertEqual(rt.map_level(self.ladder, "claude-sonnet-5-5", "medium"), "unmapped")
-        self.assertEqual(rt.map_level(self.ladder, "claude-sonnet-5-5", "medium", recorded=6), 6)
-        self.assertEqual(rt.map_level(self.ladder, "claude-sonnet-5-5", "low"), 1)
+        self.assertEqual(rt.map_level(self.ladder, "claude-sonnet-5-6", "medium"), "unmapped")
+        self.assertEqual(rt.map_level(self.ladder, "claude-sonnet-5-6", "medium", recorded=6), 6)
+        self.assertEqual(rt.map_level(self.ladder, "claude-sonnet-5-6", "low"), 1)
 
     def test_cohort_matching(self):
         self.assertTrue(rt.cohort_matches("2026-11-27", "2026-11-27"))

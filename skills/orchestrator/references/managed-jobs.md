@@ -432,6 +432,11 @@ service is expected to pin `reasoning_effort=medium`; the route records medium
 but does not send Pi's unsupported `--thinking` value. The route never uses the
 jail.
 
+Managed Pi workers start with `--approve`, which trusts the worker's project files
+for that process only. On this host Pi may stop at a permission prompt; Herdr
+then reports the pane as blocked. Matt answers it, or the coordinator
+reports it. Never add `--auto-approve` to avoid it.
+
 Pi starts with its normal `PI_CODING_AGENT_DIR` (default `~/.pi/agent`), so its
 configured MCP servers and extensions remain available. The local route does
 not add `--no-mcp` or `--no-extensions`, replace the agent directory, or edit

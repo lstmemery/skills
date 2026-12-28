@@ -513,13 +513,15 @@ class NativeTransport:
         if config_path.exists() and package_root is None:
             raise JobError("unavailable_capability", "Pi configured model metadata needs a verified native composition adapter")
         script = Path(__file__).resolve().parents[1] / "pi-model-capabilities.mjs"
-        argv = ["node", str(script), module.as_uri(), provider, model]
+        # The Claude bridge registers Pi's own Anthropic catalog under its provider ID.
+        catalog_provider = "anthropic" if provider == "claude-bridge" else provider
+        argv = ["node", str(script), module.as_uri(), catalog_provider, model]
         if package_root is not None:
             argv += [package_root.as_uri() + "/", str(config_path)]
         # Read-only fallback to Pi's persisted remote catalog; the probe parses it directly.
         argv.append(f"--models-store={agent_dir / 'models-store.json'}")
         result = self.read(argv)
-        if (not isinstance(result, dict) or result.get("provider") != provider or result.get("model") != model
+        if (not isinstance(result, dict) or result.get("provider") != catalog_provider or result.get("model") != model
                 or not isinstance(result.get("efforts"), list)
                 or not all(isinstance(value, str) for value in result["efforts"])):
             raise JobError("unavailable_capability", "Pi model effort discovery returned invalid metadata")
@@ -596,14 +598,14 @@ class NativeTransport:
                 if job["resolved_model"] is not None:
                     runtime_args += ["--model", _native_model("pi", job["resolved_model"], spec.get("provider"))]
                 effort = _effort_for(job)
+                # The local server pins medium reasoning; forwarding Pi's CLI
+                # effort there would depend on unadvertised provider metadata.
                 if spec.get("local_lane") is not True:
                     runtime_args += effort_arguments("pi", effort)
-                else:
-                    # The local server pins medium reasoning; forwarding Pi's
-                    # CLI effort would depend on unadvertised provider metadata.
-                    runtime_args += ["--approve"]
-                if runtime_args:
-                    argv += ["--", *runtime_args]
+                # Trust the worker cwd for this process only, as the vendor CLI
+                # routes do; otherwise a new worktree stops at Pi's trust prompt.
+                runtime_args += ["--approve"]
+                argv += ["--", *runtime_args]
             else:
                 runtime_args = []
                 if job["resolved_model"] is not None:

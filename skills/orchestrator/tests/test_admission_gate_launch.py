@@ -109,7 +109,7 @@ class AdmissionGateLaunchTest(unittest.TestCase):
         fixture.manifest.write_text(json.dumps(manifest))
         code, preview = fixture.call(preview=True)
         self.assertEqual(code, 0, preview)
-        self.assertEqual(preview["jobs"][0]["model"], "gpt-6-astra")
+        self.assertEqual(preview["jobs"][0]["model"], "gpt-6.3-astra")
         self.assertRegex(preview["jobs"][0]["astra_approval"], r"^[0-9a-f]{64}$")
         code, refused = fixture.call()
         self.assertEqual(code, 5, refused)

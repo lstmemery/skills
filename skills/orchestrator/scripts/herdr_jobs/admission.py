@@ -196,7 +196,7 @@ def _natural_reset_delay(output, now):
         return None
     mode, value = match.groups()
     if mode.casefold() == "in":
-        return _duration_seconds(value)
+        return _duration_seconds(value.lstrip("~"))
     return _clock_reset_delay(value, now)
 
 
@@ -246,7 +246,8 @@ def _pi_provider_error(output, line_start=r"^\s*"):
 def quotes_pi_provider_error(text):
     """True when `text` holds a recognized Pi error anywhere: a pane may wrap it to the start of a line."""
     # Pi renders the prompt as Markdown, which removes emphasis and code marks.
-    return any(_pi_provider_error(part, line_start="") for part in (text, re.sub(r"[*_`~]", "", text)))
+    return any(_pi_provider_error(part, line_start="") or _pi_plan_limit(part, line_start="")
+               for part in (text, re.sub(r"[*_`~]", "", text)))
 
 
 def _codex_rate_limit_banner(output):
@@ -267,6 +268,13 @@ def _usage_limit_banner(output):
     ))
 
 
+def _pi_plan_limit(output, line_start=r"^\s*"):
+    """Pi's own line for an exhausted ChatGPT plan, or a Claude plan behind the bridge."""
+    return re.search(
+        rf"(?m){line_start}Error: (?:You have hit your ChatGPT usage limit\b|"
+        r"The usage limit has been reached\b|Claude quota exceeded — rate limit\b)", output) is not None
+
+
 def _http_429_status_line(output):
     return re.search(r"(?im)^\s*HTTP(?:/[0-9]+(?:\.[0-9]+)?)?\s+429(?:\s|$)", output) is not None
 
@@ -279,11 +287,12 @@ def rate_limit_from_output(output, now=None, *, source="pane", runtime=None, exi
         explicit_error = exit_code not in (None, 0) and (
             _http_429_status_line(output)
             or _pi_provider_error(output)
+            or (runtime == "pi" and _pi_plan_limit(output))
             or (runtime in ("codex", "claude", "claude-code") and
                 (_codex_rate_limit_banner(output) or _usage_limit_banner(output)))
         )
     elif source == "pane" and runtime == "pi":
-        explicit_error = _pi_provider_error(output)
+        explicit_error = _pi_provider_error(output) or _pi_plan_limit(output)
     elif source == "pane" and runtime == "codex":
         explicit_error = _codex_rate_limit_banner(output) or _usage_limit_banner(output)
     elif source == "pane" and runtime in ("claude", "claude-code"):

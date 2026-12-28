@@ -20,7 +20,7 @@ class LadderPreferencesTest(unittest.TestCase):
             if paragraph.startswith('"Luna agents"')
         )
         guidance = " ".join(luna_guidance.split())
-        self.assertIn("Codex `gpt-6-luna` at max effort", guidance)
+        self.assertIn("Pi with Codex `gpt-6-luna` at max effort", guidance)
         self.assertIn("pinned independently of the integer ladder", guidance)
         self.assertIn("Never translate this request into Terra medium or a Claude fallback", guidance)
 
@@ -29,8 +29,8 @@ class LadderPreferencesTest(unittest.TestCase):
             root = Path(directory)
             (root / "task.md").write_text("Summarize the supplied notes.")
             override = {
-                "instruction": "Use Luna agents: Codex running Luna max.",
-                "runtime": "codex", "provider": "codex",
+                "instruction": "Use Luna agents: Pi running Luna max.",
+                "runtime": "pi", "provider": "codex",
                 "model": "gpt-6-luna", "effort": "max",
             }
             manifest = root / "request.json"
@@ -45,7 +45,7 @@ class LadderPreferencesTest(unittest.TestCase):
             }))
             job = prepare(manifest, PACKAGE / "launch-policy.json")["jobs"][0]
             self.assertEqual(job["route_decision"]["pins"], {
-                "runtime": "codex", "provider": "codex",
+                "runtime": "pi", "provider": "codex",
                 "model": "gpt-6-luna", "effort": "max",
             })
             self.assertEqual(job["route_decision"]["resolved"], job["route_decision"]["pins"])

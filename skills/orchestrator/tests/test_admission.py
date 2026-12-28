@@ -284,6 +284,18 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual((denied["admitted"], denied["reason"], denied["retry_at"]),
                          (False, "backoff", 1791738000.0))
 
+    def test_pi_plan_limits_are_recognized_only_as_pi_error_lines(self):
+        for line, delay in (
+                ("Error: You have hit your ChatGPT usage limit (plus plan). Try again in ~27 min.", 1620.0),
+                ("Error: The usage limit has been reached", None),
+                ("Error: Claude quota exceeded — rate limit (five_hour) — resets 6:30:00 PM: limit reached", None)):
+            with self.subTest(line=line):
+                signal = rate_limit_from_output(f" {line}\n", now=1000, runtime="pi")
+                self.assertIsNotNone(signal)
+                self.assertEqual(signal["retry_after_seconds"], delay)
+                self.assertIsNone(rate_limit_from_output(f"The log said {line}", now=1000, runtime="pi"))
+                self.assertIsNone(rate_limit_from_output(line, now=1000, runtime="codex"))
+
     def test_prompt_and_report_mentions_do_not_trigger_provider_backoff(self):
         samples = (
             ("pi", "Please explain HTTP 429 and rate limit responses in the prompt."),

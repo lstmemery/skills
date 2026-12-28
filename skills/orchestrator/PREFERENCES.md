@@ -16,9 +16,13 @@ Current explicit user instructions take precedence.
   [retired lane record](references/pi-go-lane.md) only documents saved requests.
 - Follow the executable [admission gates](references/admission-gates.md) for Astra approval, frontier effort caps, Codex quota, and dated exceptions.
 - "Work to exhaustion" means stop at 10% left in either Codex window, not 0: at the gate the coordinator also stops its own turns (no new rounds or polling), lets running workers finish, records state and wraps up. Run Codex coordinators and overnight drains on `gpt-6.2-sol` at `xhigh`, never the interactive host-Astra default, which stays for hand-started sessions (Matt 2026-12-06, 2026-12-12). Verify the effective model and effort before launch with the host's coordinator identity resolver (the local orchestration authority names it); worker admission is separate.
-- "Luna agents" or "luna workers" means Codex `gpt-6-luna` at max effort,
-  pinned independently of the integer ladder through a complete explicit Codex
-  tuple; Luna max is no longer a ladder primary. Never translate this request
+- Pi is the default harness for host workers on Claude and Codex models (Matt
+  2026-12-28). The ladder names `pi` with provider `claude` or `codex`. A request
+  that names the Claude Code or Codex CLI keeps the ladder's model and effort on
+  that CLI. Jailed routes are unchanged.
+- "Luna agents" or "luna workers" means Pi with Codex `gpt-6-luna` at max effort,
+  pinned independently of the integer ladder through a complete explicit
+  tuple (`runtime: pi`, `provider: codex`); Luna max is no longer a ladder primary. Never translate this request
   into Terra medium or a Claude fallback.
 - OMP (oh-my-pi) retired on 2026-12-07. Hold a new explicit `omp` request and
   report it; never send it to another harness. Saved OMP jobs keep their

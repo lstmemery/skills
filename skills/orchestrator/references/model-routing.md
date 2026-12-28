@@ -16,6 +16,11 @@ The source and packaged copies drifted before 2026-10-25. The
 compares them when `/home/deadhand/Documents/model-ladder.csv` is available,
 and reports a unified diff on drift; it skips when that optional local copy is
 absent (such as in CI).
+On 2026-12-28 Matt moved the Claude tuples to Sonnet 5.6 and Opus 5.6 and the level-8
+fallback to `gpt-6.3-astra`, without a local comparison. Since then every tuple runs in Pi: provider `codex` maps to Pi's
+`openai-codex` and `claude` to `claude-bridge`, which runs Claude Code through the
+Agent SDK. Both keep their shared billing pool, quota floor and Astra approval. A
+`runtime` pin of `codex` or `claude` selects that CLI with the same model and effort.
 OpenCode Go is outside the primary/fallback CSV and has no active route. The
 subscription was cancelled on 2026-12-06 and its
 [opt-in Pi lane](pi-go-lane.md) was retired on 2026-12-07.
@@ -30,7 +35,7 @@ ceiling. These are routing hypotheses to validate against acceptance checks,
 not guarantees inferred from model names or a composite benchmark.
 
 For Matt's network/router floor and hard host diagnosis or review default,
-apply the local authority named in [SKILL.md](../SKILL.md#authority). Opus 5.5
+apply the local authority named in [SKILL.md](../SKILL.md#authority). Opus 5.6
 at high effort maps to Herdr level 8. Its exact Astra fallback requires the
 evidence and approval below. When both routes are unavailable, a permitted
 `gpt-6.2-sol` xhigh deviation is a new level-7 assignment with its own
@@ -121,14 +126,14 @@ registry, context packet, retries, checks, latency, and cost.
 
 | Worker or orchestrator | Starting contract | Calibration and promotion signal |
 |---|---|---|
-| Claude Code + Opus 5.5 orchestrator | Complete handoffs, hooks/permission rules, high effort for synthesis | Start high; compare with xhigh on a fixed regression set when a specific synthesis failure warrants it. |
+| Claude Code + Opus 5.6 orchestrator | Complete handoffs, hooks/permission rules, high effort for synthesis | Start high; compare with xhigh on a fixed regression set when a specific synthesis failure warrants it. |
 | Codex + gpt-6.2-sol orchestrator | Outcome-first brief, transport-bound IDs, deterministic trace checks | Use high for ordinary orchestration; promote to xhigh only for measured high-risk synthesis or debugging. |
 | Codex CLI + gpt-6-luna low | Literal mode, short context packet, exact fields, one or two named checks | Retain low only after exact-ID, schema-recovery, and forbidden-edit cases pass; raise on ambiguity or cross-file effects. |
 | Codex CLI + gpt-6-luna medium | Same authority boundary with a bounded tool loop | Keep for cheap bounded tasks whose external checks pass. |
 | Codex CLI + gpt-6.1-terra low/medium/high | Scoped implementation or investigation with explicit acceptance checks | Compare against replaced Luna and Sol routes on acceptance, retries, elapsed time, and observed quota use; choose the best-fit effort up front. |
 | Codex CLI + gpt-6.2-sol high/xhigh | Multi-file implementation with explicit protected paths and acceptance tests | Use high as baseline; reserve xhigh for difficult diagnosis or targeted review after a cheaper pass exposes real uncertainty. |
-| Claude Code + Sonnet 5.5 | Complete subagent prompt, allowlist, max-turn bound, and acceptance checks | Start medium/high for routine implementation or exploration; promote to Opus for unresolved ambiguity or long-horizon synthesis. |
-| Claude Code + Opus 5.5 worker | Hard diagnosis or independent review with deterministic oracle | Start high; test xhigh only when a specific unresolved check justifies the added effort. |
+| Claude Code + Sonnet 5.6 | Complete subagent prompt, allowlist, max-turn bound, and acceptance checks | Start medium/high for routine implementation or exploration; promote to Opus for unresolved ambiguity or long-horizon synthesis. |
+| Claude Code + Opus 5.6 worker | Hard diagnosis or independent review with deterministic oracle | Start high; test xhigh only when a specific unresolved check justifies the added effort. |
 | Jailed Codex + gpt-6.3-astra xhigh | Required-context manifest with exact quotes, source roles, and an external evaluator | Xhigh is suitable for deep evidence chains; use a cheaper extractor before synthesis when that reduces cost without weakening evidence. |
 | omp / oh-my-pi (retired on this installation; saved jobs only) | Validate installed task-agent metadata, effort mapping, structured output, and isolation policy | Use cheap roles for literal slices and slower roles for inference only after the configured ceiling and retry behavior are verified. |
 
@@ -257,7 +262,7 @@ Claude versions: hold the affected choice until a complete exact runtime catalog
 or the operator-attested exact host catalog is verified. A missing attestation
 leaves partial alias discovery refused; an existing attestation must be well
 formed and list the requested model/effort. Level 8 host recovery to the
-configured `gpt-6-astra` fallback requires the existing fallback evidence,
+configured `gpt-6.3-astra` fallback requires the existing fallback evidence,
 exact model discovery, and explicit user permission for a host Astra worker.
 Without that permission, consider the ordinary host Sol route in
 [preferences](../PREFERENCES.md) as a new assignment if it fits the user's

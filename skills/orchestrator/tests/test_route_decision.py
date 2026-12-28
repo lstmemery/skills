@@ -65,6 +65,10 @@ class RouteDecisionTest(unittest.TestCase):
         fixture.adapter.binding["supported_kinds"] = ["codex", "claude", "pi"]
         transport = object.__new__(LaunchTransport)
         transport.__dict__.update(fixture.adapter.__dict__)
+        rows = [f"openai-codex {model} 272K 128K yes yes" for model in models]
+        if models:
+            transport.read_terminal = lambda argv: "\n".join(["provider model context max-out thinking images", *rows])
+        transport.pi_model_efforts = lambda provider, model: ["low", "medium", "high", "max"]
         return transport, fixture
 
     def engine(self, request, transport, capabilities, name="run"):
@@ -95,7 +99,7 @@ class RouteDecisionTest(unittest.TestCase):
         request = prepare(self.manifest, self.policy)
         for spec in request["jobs"]:
             self.assertEqual(spec["route_decision"]["resolved"], {
-                "runtime": "claude-code", "provider": "claude", "model": "claude-sonnet-5-5", "effort": "low"})
+                "runtime": "claude-code", "provider": "claude", "model": "claude-sonnet-5-6", "effort": "low"})
             self.assertEqual(spec["route_decision"]["pins"], {"runtime": "claude"})
         self.assertFalse((self.root / "admission").exists())
         self.assertEqual(load_json(self.manifest)["jobs"], jobs)
