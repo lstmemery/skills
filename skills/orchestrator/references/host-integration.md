@@ -42,12 +42,12 @@ the named-worker identity checks above pass:
 "claude_exact_catalog": {
   "verified": true,
   "models": [
-    {"id": "claude-sonnet-5-5", "efforts": ["medium"]}
+    {"id": "claude-sonnet-5-6", "efforts": ["medium"]}
   ]
 }
 ```
 
-This minimal addition enables only Sonnet 5.5 at medium effort. Add other exact
+This minimal addition enables only Sonnet 5.6 at medium effort. Add other exact
 IDs and efforts only after verifying those pairs. Each entry has exactly `id`
 and a nonempty, unique `efforts` list. IDs must be versioned
 `claude-{sonnet,opus,haiku}-N-N` IDs (optionally with further numeric version/date

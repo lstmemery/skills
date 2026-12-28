@@ -19,7 +19,7 @@
   "claude_exact_catalog": {
     "verified": false,
     "models": [
-      {"id": "claude-sonnet-5-5", "efforts": ["medium"]}
+      {"id": "claude-sonnet-5-6", "efforts": ["medium"]}
     ]
   }
 }

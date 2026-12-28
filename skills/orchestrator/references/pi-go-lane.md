@@ -1,7 +1,8 @@
 # Retired Pi / OpenCode Go lane
 
 The temporary lane was retired on 2026-12-07 after the monthly quota ran out.
-The examples below document the saved request format. New opt-ins hold.
+The examples below document the saved request format. New opt-ins hold. The CSV
+ladder it mentions was retired on 2026-12-28 for the [model menu](model-routing.md).
 
 Matt approved this temporary opt-in lane on 2026-11-12, to use the remaining
 OpenCode Go subscription before cancellation. It does not change the primary
@@ -36,7 +37,7 @@ still requires structured failure evidence and the existing step limits.
 An explicit level 1–6 is required; omission, levels 7–8, a local-lane combination,
 a jail assignment, conflicting tuple pins, and `model_fallback` are refused.
 There is no automatic provider or model substitution. Ordinary jobs without
-`pi_lane: true` continue using the primary ladder or their explicit pinned route.
+`pi_lane: true` use the model menu or their explicit pinned route.
 Read-only Pi catalog discovery and exact effort checks run before launch.
 
 ## Calibration limits

@@ -11,11 +11,11 @@ tuple; the instruction must reflect actual authorization.
 ```json
 {
   "override": {
-    "runtime": "codex",
+    "runtime": "pi",
     "model": "gpt-6-luna",
     "provider": "codex",
-    "effort": "medium",
-    "instruction": "Use the user-authorized Codex route to implement this task."
+    "effort": "max",
+    "instruction": "Use the user-authorized Luna route to implement this task."
   }
 }
 ```

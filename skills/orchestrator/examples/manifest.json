@@ -11,7 +11,7 @@
       "output_expectation": "A short report identifying any contradictions in the supplied fixture.",
       "writes_repository": false,
       "override": {
-        "runtime": "codex",
+        "provider": "codex",
         "instruction": "Example user request: use Codex for this fixture inspection."
       }
     }
