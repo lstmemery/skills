@@ -42,7 +42,10 @@ future outputs already exist. Declare at least one production input, test
 input, and fixture input. List every reused report or other prior output in
 `prior_inputs`. A managed `herdr-jobs` jail launch also requires this block
 and refuses the task if any listed input is not a declared `required_context`
-path; there, a bundle-relative entry means `/ctx/<entry>` and an absolute
+path. For managed preflight, declare `/ctx` inputs by their host paths in the
+`build/ctx-<id>` generation selected by `build/current`. Preflight checks that
+staged generation; it does not pin the generation newly sealed at launch.
+In the inventory, a bundle-relative entry means `/ctx/<entry>` and an absolute
 entry under `/work/` (such as `/work/<name>`) names a worker-visible path
 staged outside the bundle. Use absolute entries only for files that the managed job declares in
 `required_context`; a direct `jail-agent` launch reads `/ctx` only, so do not

@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -35,12 +36,13 @@ class LadderTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.jail_root = Path(self.tmp.name)
+        self.root = self.jail_root / "work"
+        self.root.mkdir()
         isolate_admission_state(self, self.root / "admission")
-        jail_exports_patch = patch("herdr_jobs.records.JAIL_CONTEXT_EXPORTS",
-                                   ((self.root, "/work"),))
-        jail_exports_patch.start()
-        self.addCleanup(jail_exports_patch.stop)
+        environment = patch.dict(os.environ, {"PII_JAIL_S0_TEST_ROOT": str(self.jail_root)})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.csv = self.root / "model-ladder.csv"
         self.csv.write_bytes(RETIRED_LADDER.read_bytes())
         self.policy = self.root / "policy.json"
@@ -346,8 +348,11 @@ class LadderTest(unittest.TestCase):
 
     def test_jail_manifest_rejects_context_outside_launcher_exports(self):
         self.job["task_kind"] = "deep_research"
-        test_file = self.root / "acceptance_test.py"
-        fixture_file = self.root / "fixture-input.json"
+        current = self.jail_root / "build" / "ctx-candidate"
+        current.mkdir(parents=True)
+        (current.parent / "current").write_bytes(b"candidate\n")
+        test_file = self.jail_root / "acceptance_test.py"
+        fixture_file = self.jail_root / "fixture-input.json"
         test_file.write_text("assert True\n")
         fixture_file.write_text('{"fixture": true}\n')
         self.job["required_context"] = [
@@ -355,10 +360,8 @@ class LadderTest(unittest.TestCase):
             {"path": str(fixture_file), "kind": "fixture"},
         ]
 
-        with patch("herdr_jobs.records.JAIL_CONTEXT_EXPORTS",
-                   ((self.root / "exported", "/ctx"),)):
-            with self.assertRaisesRegex(JobError, "outside.*jail-visible export"):
-                self.prepared()
+        with self.assertRaisesRegex(JobError, "outside.*jail-visible export"):
+            self.prepared()
 
     def test_legacy_policy_without_ladder_keeps_its_contract(self):
         policy = json.loads(self.policy.read_text())

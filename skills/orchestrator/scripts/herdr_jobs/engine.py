@@ -17,7 +17,7 @@ from .edit_scope import declared_brief_contract
 from .records import (MAX_RECEIPT_ARTIFACTS, JobError, atomic_bytes, bounded_file, digest, encoded, fields,
                       ensure_local_lane_admitted, ensure_task_admitted, integer, load_json, now,
                       parse_json, read_regular, save, validate_jail_retry_overrides, validate_receipt,
-                      jail_context_path, protected_paths_record, text, version)
+                      jail_context_paths, protected_paths_record, text, version)
 from .retry import prepare_pi_run_profile
 from .local_lane import local_lane_instruction
 from .security import contains_secret_material
@@ -1006,10 +1006,12 @@ class Engine:
                       "destinations before writing and stop on contradictions\n")
         context = spec.get("required_context")
         if context:
-            jail_mode = spec["route"]["mode"] == "jail"
+            paths = [entry["path"] for entry in context]
+            if spec["route"]["mode"] == "jail":
+                paths = jail_context_paths(paths)
             brief += "required_context:\n" + "\n".join(
-                f"- {jail_context_path(entry['path']) if jail_mode else entry['path']}: "
-                f"{entry['purpose']} ({entry['kind']})" for entry in context
+                f"- {path}: {entry['purpose']} ({entry['kind']})"
+                for path, entry in zip(paths, context)
             ) + "\n"
         optional_blocks = []
         if spec["route"]["mode"] == "jail":

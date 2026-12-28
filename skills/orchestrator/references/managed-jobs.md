@@ -457,10 +457,21 @@ default protected-path list. The mode changes how ambiguity is handled in the
 brief; it never changes the model choice. `acceptance_tests` are added
 to the protected list automatically, and a declared `editable_paths` entry
 that overlaps any protected path is rejected before launch. Jailed jobs must
-also provide `required_context` entries with at least one test and one fixture;
-the helper resolves and checks each entry before the jail launcher runs, and
-the launcher repeats that check from its launch request. The task is sent inline
-and must carry exactly one `json jail-preflight` inventory block from the
+also provide `required_context` entries with at least one test and one fixture.
+For `/ctx` inputs, each host-side check reads `/var/lib/pii-jail/build/current`
+to select `build/ctx-<id>`. The pointer must be a regular file containing one
+ASCII ID (`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`) with at most one final newline.
+A missing or unreadable pointer, invalid ID, missing or symlinked generation,
+or path from an older generation (including `build/ctx`) fails validation.
+The separate `work` export still maps to `/work` and does not need the pointer.
+
+The managed helper checks the current staged inputs. The host-side runner
+rechecks the required files against the then-current generation from its launch
+request before invoking the jail launcher. These checks do not pin a generation
+or prove which bytes reach the worker. The launcher’s newly sealed generation
+is the launch boundary and may differ from the one observed during preflight.
+
+The task is sent inline and must carry exactly one `json jail-preflight` inventory block from the
 [jailed-task brief template](../templates/jail-task-brief.md) listing every
 file the worker reads. Launch preflight refuses a jailed task with no inventory,
 or with an invalid one, as `invalid_input` before any jail effect; there is no

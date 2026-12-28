@@ -89,16 +89,16 @@ class TransportTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(dir=PACKAGE / "tests")
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        jail_root = Path(self.temporary.name)
+        self.root = jail_root / "work"
+        self.root.mkdir()
         self.codex_home = self.root / "codex-home"
         environment = patch.dict(os.environ, {"CODEX_HOME": str(self.codex_home),
-                                              "CLAUDE_CONFIG_DIR": str(self.root / "claude-home")})
+                                              "CLAUDE_CONFIG_DIR": str(self.root / "claude-home"),
+                                              "PII_JAIL_S0_TEST_ROOT": str(jail_root)})
         environment.start()
         self.addCleanup(environment.stop)
         self.jail_exports = ((self.root, PurePosixPath("/work")),)
-        self.jail_exports_patch = patch("herdr_jobs.records.JAIL_CONTEXT_EXPORTS", self.jail_exports)
-        self.jail_exports_patch.start()
-        self.addCleanup(self.jail_exports_patch.stop)
         self.adapter = object.__new__(NativeTransport)
         self.adapter.herdr = "herdr"
         self.adapter.orchestrator = "orchestrator"
