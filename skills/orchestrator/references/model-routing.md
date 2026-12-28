@@ -115,7 +115,7 @@ registry, context packet, retries, checks, latency, and cost.
 | Pi + gpt-6.2-sol high/xhigh | Multi-file implementation with explicit protected paths and acceptance tests | Use high as baseline; reserve xhigh for difficult diagnosis or targeted review. |
 | Pi + Sonnet 5.6 | Complete subagent prompt, allowlist, max-turn bound, and acceptance checks | Start medium/high for routine implementation or exploration; promote to Opus for unresolved ambiguity or long-horizon synthesis. |
 | Pi + Opus 5.6 worker | Hard diagnosis or independent review with deterministic oracle | Start high; test xhigh only when a specific unresolved check justifies the added effort. |
-| Jailed Codex + gpt-6.3-astra xhigh | Required-context manifest with exact quotes, source roles, and an external evaluator | Xhigh is suitable for deep evidence chains; use a cheaper extractor before synthesis when that reduces cost without weakening evidence. |
+| Jailed Pi + gpt-6.3-astra xhigh | Required-context manifest with exact quotes, source roles, and an external evaluator | Xhigh is suitable for deep evidence chains; use a cheaper extractor before synthesis when that reduces cost without weakening evidence. |
 | omp / oh-my-pi (retired on this installation; saved jobs only) | Validate installed task-agent metadata, effort mapping, structured output, and isolation policy | Use cheap roles for literal slices and slower roles for inference only after the configured ceiling and retry behavior are verified. |
 
 Worker mode stays explicit in every brief and never selects a model. Use ambiguity,
@@ -236,15 +236,15 @@ formed and list the requested model/effort.
 
 ## Preserved routes and migration
 
-The menu applies only to ordinary host agents. Deep research keeps jailed
-Codex `gpt-6.3-astra` at xhigh effort and its independent source/claim check and
-privacy guard. The jail default must still be confirmed at admission; exact
-jail model discovery remains outside the managed adapter. Shopping keeps
-the jailed Claude host pane-command route; use [jail routing](jail-routing.md)
-for the current effort. The Codex-only managed helper still refuses it. A named non-jail harness requires
-an explicit ordinary assignment as documented in preferences. No host access
-from inside a jail is introduced. `jail-agent` defaults to the `codex` harness;
-saved OMP jobs keep their recorded `omp` harness identity.
+The menu applies only to ordinary host agents. Managed deep research defaults
+to jailed Pi with `gpt-6.3-astra` at xhigh, with the same independent
+source/claim check and privacy guard. The exact jailed route must be attested
+at admission; the helper does not discover an in-jail model catalog. Shopping
+uses the [direct Pi jail route](jail-routing.md#direct-jail-launches) with
+`claude-opus-5-6` at high and is not a managed task kind. Keep the harness
+explicit for direct launches and preserve explicit Codex policies and saved
+runs. A non-jail route requires an explicit ordinary assignment; a jailed
+worker never reaches outward to the host.
 
 Policies without `model_menu` or `model_ladder` retain their schema-v1 runtime selection
 contract. Existing explicit manifests and saved runs remain pinned; resume

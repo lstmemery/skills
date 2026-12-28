@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from herdr_jobs.jail_command import LAUNCHER, validate_pi_jail_argv
 from herdr_jobs.records import (JobError, fields, identifier, load_json, now, save, text,
                                 validate_protected_paths, validate_required_context, version)
 
@@ -24,14 +25,16 @@ def execute(request, run_process=subprocess.run, jail_exports=None):
     argv = request["argv"]
     supported_prefixes = (
         ["jail-agent", "--harness", "codex", "exec", "--skip-git-repo-check"],
-        ["codex-jail-agent", "--harness", "codex", "exec", "--skip-git-repo-check"],
+        [LAUNCHER, "--harness", "codex", "exec", "--skip-git-repo-check"],
         ["omp-train", "--harness", "codex", "exec", "--skip-git-repo-check"],
     )
     supported_stream_timeouts = (
         ["-c", "model_providers.train-openai.stream_idle_timeout_ms=300000"],
         ["-c", "model_providers.train-openai.stream_idle_timeout_ms=600000"],
     )
-    if (
+    if isinstance(argv, list) and argv[:3] == [LAUNCHER, "--harness", "pi"]:
+        validate_pi_jail_argv(argv)
+    elif (
         not isinstance(argv, list)
         or not ((len(argv) == 6 and argv[:5] in supported_prefixes)
                 or (len(argv) == 8 and argv[:5] in supported_prefixes
@@ -39,7 +42,7 @@ def execute(request, run_process=subprocess.run, jail_exports=None):
     ):
         raise JobError(
             "invalid_input",
-            "launcher request must use a supported jail-agent, codex-jail-agent, or omp-train Codex command",
+            "launcher request must use a supported Pi or Codex jail command",
         )
     text(argv[-1], "task")
     text(request["exit_path"], "exit path", 4096)

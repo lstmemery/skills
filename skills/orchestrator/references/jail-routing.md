@@ -3,20 +3,13 @@
 Read before dispatching research or shopping workers. Personal model choices
 remain in [preferences](../PREFERENCES.md); this file describes launch mechanics.
 
-`jail-agent` is the canonical fish entry point. The live function currently
-defaults to the `codex` harness; pass `--claude` for Claude. The `omp-train`
-alias is gone; use `jail-agent`.
-Shopping workers that need Claude use `jail-agent --claude -p "…"` (the
-jail's managed Claude settings pin the model and effort). Jailed Claude,
-Fable included, defaults to **high** effort (Matt 2026-11-20; was xhigh); until
-the image is rebuilt with the new managed settings, pass `--effort high`
-explicitly. Deep research uses
-`jail-agent --harness codex` with the jailed Codex research default:
-`gpt-6.3-astra` at xhigh effort (user instruction 2026-10-03, effort capped at
-xhigh 2026-10-12, moved from `gpt-6-astra` to `gpt-6.2-astra` 2026-11-21 and to
-`gpt-6.3-astra` 2026-12-12;
-never substitute another model or effort). Launch it with an explicit
-`-m gpt-6.3-astra`; when Matt names a version, use exactly that ID.
+`jail-agent` is the fish entry point. `codex-jail-agent` is its executable
+adapter; despite the name, it forwards arguments for Pi as well as Codex.
+Select the harness explicitly rather than relying on the installed fish
+function's default. Deep research uses Pi with `gpt-6.3-astra` at xhigh;
+shopping uses the direct Pi route with `claude-opus-5-6` at high. Preserve
+explicit harness, model, and effort requests; hold the launch if the exact
+selection cannot be verified. Do not substitute a different route.
 Research workers keep their worker contract, including the mandatory
 independent source/claim check and the same jail privacy guard.
 Include a completion instruction in the research brief. Have the worker name
@@ -29,21 +22,25 @@ section of the [jailed task brief](../templates/jail-task-brief.md) inline.
 List the flat evidence filename in the pre-launch inventory and jail import
 declaration. Have the worker return its path in the worker result.
 
-The managed Herdr job helper's jail route is Codex-only (schema v1), so
-jailed Codex research fits its `deep_research` route, while jailed Claude
-work (shopping) launches with the host pane-command route. Exact jail
-model selection there is unsupported until its separate catalog is
-verified, so confirm at admission that the jail's runtime default is
-`gpt-6.3-astra` at xhigh effort and attest that exact pair in the host
-contract; if it cannot be confirmed, hold the launch — do not substitute.
-Managed jailed Codex jobs use optional `task_class` for their per-run
-stream idle timeout: `short_routine` and missing or unknown classes use
-300000 ms; explicitly setting `long_form_research` uses 600000 ms. This is
-an idle-stream limit, not a total job deadline, and leaves shared Codex
-configuration untouched.
-Within the managed helper, a named non-jail runtime that is not retired is
-honoured by re-issuing the job as `task_kind: ordinary`; a runtime override on the jail
-route itself is refused, never converted.
+Managed Herdr Jobs defaults `deep_research` to jailed Pi and passes the model
+and effort explicitly. It accepts only the verified `gpt-6.3-astra` xhigh
+pair, not per-job model, effort, or provider overrides. Before live use,
+verify the jailed route and bind its exact harness, model, and effort using
+[host integration](host-integration.md). A missing or mismatched attestation
+blocks launch. Shopping stays on the direct host pane-command route.
+
+An explicit schema-v1 `deep_research.runtime: codex` launch policy still uses
+the same jail adapter with Codex and requires a matching Codex attestation.
+An override cannot change the harness selected by the jail policy or move a
+job outside the jail. Only an explicit ordinary assignment selects a host
+agent.
+
+Managed jail jobs use `task_class` to select their per-run idle timeout.
+`short_routine` and missing or unknown classes use 300000 ms;
+`long_form_research` uses 600000 ms. Pi gets `--http-idle-timeout-ms` and
+Codex gets its provider stream idle setting. These are idle limits, not total
+job deadlines, and do not change shared configuration.
+
 ## Briefing for downloads, images, and rendering
 
 Include the available jail tools in any brief that needs those capabilities.
@@ -70,10 +67,31 @@ requested evidence.
 
 ## Direct jail launches
 
-Pass the brief as the prompt. The jail reads inputs under `/ctx`, so a prompt
-that points to `/work/<task>/BRIEF.md` will fail. In a fish launch script, use
-`set brief (cat BRIEF.md | string collect)` and pass `"$brief"` as a single
-prompt argument to the authorized jail command.
+In an authorized host Herdr session, run the adapter as a pane command in
+its own workspace. A bare host `pi` process is not inside the jail. Pass the
+brief inline as one quoted argument after `--`; a reference to a host-only
+brief path is not a substitute. Use a fixed heading so even a brief beginning
+with `@` is prompt text rather than a Pi attachment. These fish examples
+read the brief before launching:
+
+```fish
+# Deep research
+set brief (string collect --no-trim-newlines < BRIEF.md)
+and codex-jail-agent --harness pi -p --model gpt-6.3-astra --thinking xhigh -- "Task brief:
+$brief"
+```
+
+```fish
+# Shopping, or an authorized direct Opus 5.6 assignment
+set brief (string collect --no-trim-newlines < BRIEF.md)
+and codex-jail-agent --harness pi -p --model claude-opus-5-6 --thinking high -- "Task brief:
+$brief"
+```
+
+Verify that the installed adapter forwards `--` and the single prompt to
+jailed Pi unchanged. If it does not, stop; do not remove `--` or retry on the
+bare host harness. Workers read exported inputs under `/ctx` or `/work`, as
+listed in the brief.
 
 In the brief, declare deliverables as flat files under `/work/out/<run-id>-*`.
 Have the worker write `/work/out/.runs/<run-id>/result.json` last, with
@@ -83,12 +101,11 @@ line, and the exported manifest. If the worker exits or the export appears
 without the declared manifest, investigate the missing output. Verify the
 manifest and file digests in the exported output before accepting the work.
 
-On a host Herdr session, launch jailed Codex research with the native route
-for the exact `jail-agent --harness codex exec --skip-git-repo-check`
-process as a pane command in its own workspace — the host `codex` binary is
-not the jail. Shopping workers load skill `shopping`; deep research workers
-follow their worker contract. Inside a jail, use only an available in-jail
-route; never reach outward to a host Herdr session.
+Use the explicit Codex pane-command route only when Codex is requested;
+see [runtime operations](runtime.md) for the legacy route and its separate
+protected-path procedure. Shopping workers load skill `shopping`; deep
+research workers follow their worker contract. Inside a jail, use only an
+available in-jail route; never reach outward to a host Herdr session.
 
 For an authorized long Fable run, make remaining context visible if the harness
 can expose it. Have the worker save the current artifact and note the next open

@@ -466,8 +466,8 @@ class JobsTest(unittest.TestCase):
         self.write_jobs(1, ["shopping"])
         code, result = self.call(preview=True)
         self.assertEqual((code, result.get("error")), (5, "decision_needed"), result)
-        self.assertIn("jail-agent --claude", result["message"])
-        self.assertIn("PREFERENCES.md", result["message"])
+        self.assertIn("direct Pi jail command", result["message"])
+        self.assertIn("jail-routing.md", result["message"])
         self.assertFalse(self.run.exists())
         self.assertFalse((self.root / "events.json").exists())
 
@@ -477,7 +477,7 @@ class JobsTest(unittest.TestCase):
         self.write_jobs(1, ["deep_research"])
         code, result = self.call(preview=True)
         self.assertEqual(code, 0, result)
-        self.assertEqual(result["jobs"][0]["route"], {"mode": "jail", "runtime": "codex"})
+        self.assertEqual(result["jobs"][0]["route"], {"mode": "jail", "runtime": "pi"})
 
     def test_resume_refuses_legacy_pending_shopping_checkpoint_without_launch_effects(self):
         self.call()
@@ -486,8 +486,8 @@ class JobsTest(unittest.TestCase):
         code, result = self.call("resume")
 
         self.assertEqual((code, result.get("error")), (5, "decision_needed"), result)
-        self.assertIn("jail-agent --claude", result["message"])
-        self.assertIn("PREFERENCES.md", result["message"])
+        self.assertIn("direct Pi jail command", result["message"])
+        self.assertIn("jail-routing.md", result["message"])
         self.assertEqual(self.events(), [])
         self.assertEqual((self.run / "state.json").read_bytes(), checkpoint)
 
@@ -739,6 +739,21 @@ class JobsTest(unittest.TestCase):
         settings = json.loads((Path(added_job["retry_profile"]["agent_dir"]) / "settings.json").read_text())
         self.assertEqual(settings["retry"], {"enabled": True, "maxRetries": 10,
                                                "maxAgentDelayMs": 120000})
+
+    def test_adding_pi_jail_research_does_not_inherit_host_pi_retry_override(self):
+        global_agent = self.prepare_pi_retry_run({"pi": {"max_retries": 10}})
+        with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(global_agent)}):
+            self.call()
+            self.write_jobs(1, ["deep_research"])
+            manifest = json.loads(self.manifest.read_text())
+            manifest["jobs"][0]["job_id"] = "research-added"
+            self.manifest.write_text(json.dumps(manifest))
+            code, result = self.call("add")
+
+        self.assertEqual((code, result.get("error")), (2, "invalid_input"), result)
+        self.assertIn("retry_override is unsupported for jail workers", result["message"])
+        self.assertEqual(len(self.state()["jobs"]), 1)
+        self.assertFalse(any(event["job_id"] == "research-added" for event in self.events()))
 
     def test_add_rejects_a_retry_override_that_changes_the_run_pin(self):
         pinned = {"pi": {"max_retries": 10}}
@@ -2977,13 +2992,7 @@ class JobsTest(unittest.TestCase):
         self.assertIn("telemetry.json", prompt)
 
     def test_jail_worker_brief_uses_exported_container_paths_for_required_context(self):
-        manifest = json.loads(self.manifest.read_text())
-        manifest["jobs"][0]["task_kind"] = "deep_research"
-        manifest["jobs"][0]["required_context"] = [
-            {"path": str(self.context_test), "kind": "test", "purpose": "Jail acceptance test."},
-            {"path": str(self.context_fixture), "kind": "fixture", "purpose": "Jail input fixture."},
-        ]
-        self.manifest.write_text(json.dumps(manifest))
+        self.write_jobs(1, ["deep_research"])
 
         code, result = self.call()
 
@@ -3494,8 +3503,13 @@ class JobsTest(unittest.TestCase):
         manifest["jobs"][0]["override"]["runtime"] = "codex"
         self.manifest.write_text(json.dumps(manifest))
         code, result = self.call(preview=True)
+        self.assertEqual((code, result["error"]), (5, "decision_needed"))
+
+        manifest["jobs"][0]["override"]["runtime"] = "pi"
+        self.manifest.write_text(json.dumps(manifest))
+        code, result = self.call(preview=True)
         self.assertEqual(code, 0)
-        self.assertEqual(result["jobs"][0]["route"], {"mode": "jail", "runtime": "codex"})
+        self.assertEqual(result["jobs"][0]["route"], {"mode": "jail", "runtime": "pi"})
 
     def test_shell_metacharacters_remain_task_data(self):
         self.call()

@@ -20,7 +20,7 @@
     },
     "deep_research": {
       "mode": "jail",
-      "runtime": "codex"
+      "runtime": "pi"
     }
   },
   "jail_stream_idle_timeout_ms": {

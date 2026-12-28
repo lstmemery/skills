@@ -417,17 +417,18 @@ start pre-trusts only the canonical cwd as described in
 readiness before submission. A prompt timeout or stalled response can occur
 after delivery; read agent state/output before any resend.
 
-For a host-launched jailed job, use the pane command route for the exact
-`jail-agent --harness codex exec ...` process. Starting a bare Codex agent would
-lose the selected jail boundary. Observe that command's actual foreground
-process, exit/result, and supported lifecycle; do not assume a native agent API
-owns a wrapper-launched process. This branch is unavailable from a jail lacking
-the host launcher/session.
+For a direct jailed job, use the [Pi jail pane command](jail-routing.md#direct-jail-launches)
+from an authorized host Herdr session. If explicitly using Codex, the
+pane-command prefix is `codex-jail-agent --harness codex exec --skip-git-repo-check`.
+A bare host agent would lose the jail boundary. Observe the adapter's actual
+foreground process, exit, and result; do not assume a native agent API owns
+a wrapper-launched process. This branch is unavailable from inside the jail.
 
 When an assignment explicitly authorizes edits to a normally protected jail
 path, do not send it through managed Herdr Jobs or weaken `editable_paths`.
-The coordinator must choose the separately authorized native route before
-launch. Complete this setup checklist first:
+The coordinator must choose the separately authorized native Codex route
+before launch; this bounded runner does not accept Pi. Complete this setup
+checklist first:
 
 1. Confirm the task's explicit authorization covers the protected paths and
    identify the task and attempt IDs. Keep the authorization with the task
@@ -454,9 +455,8 @@ launch. Complete this setup checklist first:
 Then prepare a request JSON containing
 `schema_version`, unique `job_id` and `attempt_id`, the assigned worktree
 `cwd`, the attempt-specific `exit_path`, and an argv array beginning with
-`jail-agent --harness codex exec --skip-git-repo-check` (or the supported
-`codex-jail-agent` alias; the runner still accepts the old `omp-train` name,
-for saved jobs only, never new requests). Optionally add `task_file` (the prompt
+`codex-jail-agent --harness codex exec --skip-git-repo-check` (the runner also
+accepts the legacy `jail-agent` and `omp-train` spellings for saved requests). Optionally add `task_file` (the prompt
 file; copied into the scratch root and any occurrence of its path in the final
 argument is rewritten to `/work/<name>`) and `scratch_root` (default
 `jail-scratch-<attempt_id>` beside `exit_path`; must be outside
@@ -487,7 +487,9 @@ Before spending a jail attempt, validate its staged inputs with the
 `check-brief --jail --bundle-root` command; it accepts the same entry forms as the
 managed launch check (bundle-relative, or absolute under `/ctx/` or `/work/`).
 
-Jailed `claude -p` workers (`jail-agent --claude -p "…"`):
+When explicitly using Claude Code rather than Pi, use the authorized jailed
+Claude route (`codex-jail-agent --claude -p "…"`) and preserve the exact model
+and effort request:
 
 - Put this in every brief: run sub-agents and shells in the foreground only
   (parallel Agent calls in one message are fine), and write the report and

@@ -315,7 +315,7 @@ reconciliation before `resume` can launch again. Settlement still requires a
 verified owned pane in `idle`, `done`, or `exited`; unresolved resource effects
 and invalid receipts do not authorize closure. A `DONE` file alone is insufficient.
 
-Preview validates the request, policy, and prompts offline; it does not read the host contract and cannot report a missing or unverified binding. Before the first live call, confirm the contract's `jail_export` is non-null, `verified`, and bound to the child's output root, and its `jail_default` attests the verified Codex `gpt-6.3-astra` xhigh default; a preview success is not evidence either binding exists. See [host integration](host-integration.md) for the exact `jail_default` snippet and placement.
+Preview validates the request, policy, and prompts offline; it does not read the host contract and cannot report a missing or unverified binding. Before the first live call, confirm that `jail_export` is verified and bound to the child's output root, and that `jail_default` attests the exact research route: Pi with `gpt-6.3-astra` at xhigh by default, or Codex with the same model and effort under an explicit Codex jail policy. See [host integration](host-integration.md) for verification and binding details.
 
 Execute the returned `next_action.argv` as an argument array. A next action of `inspect` requires reading the per-job issues before continuing; it is not permission to repeat an unresolved effect. `status` performs observations and local checkpoints but never launches or prompts. `resume` may launch queued work or continue a proven-safe startup step.
 
@@ -443,14 +443,14 @@ stay within the declared bounded class and must not disclose credential
 material. Read-only setup inspection and any future config changes belong in
 the task's `live-config-proposal.md`.
 
-For a jailed Codex job, optional `task_class` selects the per-run provider
-stream idle timeout from `launch-policy.json`: `short_routine` uses 300000 ms
-and `long_form_research` uses 600000 ms. A missing or unrecognized class uses
-the 300000 ms default, so long-form research must be marked explicitly; the
-`deep_research` task kind alone does not select 600000 ms. The helper passes
-`-c model_providers.train-openai.stream_idle_timeout_ms=<value>` to that
-Codex invocation. This limits an idle stream interval, not total job time, and
-does not modify shared Codex configuration.
+For a jailed research job, optional `task_class` selects the per-run idle
+timeout from `launch-policy.json`: `short_routine` uses 300000 ms and
+`long_form_research` uses 600000 ms. A missing or unrecognized class uses the
+300000 ms default; `deep_research` alone does not select 600000 ms. The helper
+passes `--http-idle-timeout-ms <value>` to the Pi jail adapter or, for an
+explicit Codex policy, `-c model_providers.train-openai.stream_idle_timeout_ms=<value>`.
+Neither setting limits total job time or changes shared configuration. Host
+`retry_override` settings do not apply to jail workers.
 
 Every prepared job carries `worker_mode` (`literal` or `inferential`) and the
 default protected-path list. The mode changes how ambiguity is handled in the

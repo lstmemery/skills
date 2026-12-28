@@ -334,7 +334,7 @@ class LadderTest(unittest.TestCase):
             {"path": "fixture-input.json", "kind": "fixture", "purpose": "Input fixture."},
         ]
         job = self.prepared()
-        self.assertEqual(job["route"], {"mode": "jail", "runtime": "codex"})
+        self.assertEqual(job["route"], {"mode": "jail", "runtime": "pi"})
         self.assertIsNone(job["model"])
         self.assertNotIn("override", job)
         with self.assertRaises(JobError):

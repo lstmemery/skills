@@ -9,10 +9,10 @@ import re
 import subprocess
 
 from .model_ladder import billing_pool
-from .records import JobError, fields, load_json, parse_json, text, version
+from .records import JAIL_RUNTIMES, JobError, fields, load_json, parse_json, text, version
 
 
-# The only jail tuple NativeTransport.preflight admits without a model selector.
+# The only model and effort pair NativeTransport.preflight admits for managed jail routes.
 JAIL_DEFAULT_MODEL = "gpt-6.3-astra"
 JAIL_DEFAULT_EFFORT = "xhigh"
 CAPPED_EFFORTS = ("off", "none", "minimal", "low", "medium", "high", "xhigh")
@@ -116,7 +116,7 @@ def launch_tuple(model, context):
     effort = (context.get("override") or {}).get("effort")
     if effort is None:
         effort = (context.get("model_route") or {}).get("effort", context.get("effort"))
-    if jailed and model == "default" and route.get("runtime") == "codex":
+    if jailed and model == "default" and route.get("runtime") in JAIL_RUNTIMES:
         model = JAIL_DEFAULT_MODEL
         effort = JAIL_DEFAULT_EFFORT if effort is None else effort
     return model, effort, jailed

@@ -12,11 +12,12 @@ import sys
 import time
 import tomllib
 
-from .records import (JobError, digest, fields, integer, load_json, parse_json, save, text,
+from .records import (JAIL_RUNTIMES, JobError, digest, fields, integer, load_json, parse_json, save, text,
                       effort_arguments, validate_effort, validate_protected_paths, validate_required_context,
                       validate_writer_intent, validate_jail_task_inputs, version)
 from .admission import rate_limit_from_output
 from .admission_gates import JAIL_DEFAULT_EFFORT, JAIL_DEFAULT_MODEL
+from .jail_command import LAUNCHER, pi_jail_argv
 from .retry import codex_retry_cli_args, validate_codex_retry_provider, validate_pi_project_settings
 from .worktrees import verify_repository_worktree, verify_repository_checkout
 from .model_ladder import billing_pool, provider_arguments, validate_provider_harness
@@ -386,6 +387,27 @@ class NativeTransport:
             if not Path(job["cwd"]).is_dir():
                 raise JobError("unavailable_capability", f"{job['job_id']}: working directory is unavailable")
             runtime = job["route"]["runtime"]
+            if job["route"]["mode"] == "jail":
+                if runtime not in JAIL_RUNTIMES:
+                    raise JobError("unavailable_capability", f"unsupported jail runtime: {runtime}; no substitution")
+                self.check_export()
+                if not shutil.which(LAUNCHER):
+                    raise JobError("unavailable_capability", f"{LAUNCHER} is unavailable")
+                if requested_model is not None:
+                    raise JobError("unavailable_capability", "exact jail model discovery is not verified; omit the model or verify a new adapter")
+                attestation = self.binding.get("jail_default")
+                if not isinstance(attestation, dict):
+                    raise JobError("unavailable_capability", "jail default model/effort attestation is missing")
+                fields(attestation, ["verified", "harness", "model", "effort"], label="jail_default")
+                if (attestation["verified"] is not True or attestation["harness"] != runtime
+                        or attestation["model"] != JAIL_DEFAULT_MODEL
+                        or attestation["effort"] != JAIL_DEFAULT_EFFORT):
+                    raise JobError("unavailable_capability", "jail default is not verified as "
+                                   f"{JAIL_DEFAULT_MODEL} at {JAIL_DEFAULT_EFFORT} effort under {runtime}")
+                inputs = validate_required_context(job.get("required_context"), base=job["cwd"],
+                                                   require_test_fixture=True, jail_visible=True)
+                validate_jail_task_inputs(job["task"], inputs)
+                continue
             if runtime == "codex":
                 codex_config = _codex_config()
             requested_effort = _effort_for({"spec": job})
@@ -414,25 +436,7 @@ class NativeTransport:
                 if not isinstance(provider_settings, dict):
                     raise JobError("unavailable_capability",
                                    "Codex retry provider is not configured as a provider object")
-            if job["route"]["mode"] == "jail":
-                self.check_export()
-                if not shutil.which("codex-jail-agent"):
-                    raise JobError("unavailable_capability", "codex-jail-agent is unavailable")
-                if job["model"] is not None:
-                    raise JobError("unavailable_capability", "exact jail model discovery is not verified; omit the model or verify a new adapter")
-                attestation = self.binding.get("jail_default")
-                if not isinstance(attestation, dict):
-                    raise JobError("unavailable_capability", "jail default model/effort attestation is missing")
-                fields(attestation, ["verified", "harness", "model", "effort"], label="jail_default")
-                if (attestation["verified"] is not True or attestation["harness"] != "codex"
-                        or attestation["model"] != JAIL_DEFAULT_MODEL
-                        or attestation["effort"] != JAIL_DEFAULT_EFFORT):
-                    raise JobError("unavailable_capability", "jail default is not verified as "
-                                   f"{JAIL_DEFAULT_MODEL} at {JAIL_DEFAULT_EFFORT} effort")
-                inputs = validate_required_context(job.get("required_context"), base=job["cwd"],
-                                                   require_test_fixture=True, jail_visible=True)
-                validate_jail_task_inputs(job["task"], inputs)
-            elif runtime not in available and not (runtime == "pi" and shutil.which("pi")):
+            if runtime not in available and not (runtime == "pi" and shutil.which("pi")):
                 raise JobError("unavailable_capability", f"exact runtime unavailable: {runtime}; no substitution")
             if requested_model is not None and job["job_id"] not in models:
                 if runtime == "claude-code" and "claude_exact_catalog" in self.binding:
@@ -623,8 +627,14 @@ class NativeTransport:
                 argv = [self.herdr, "agent", "prompt", target, prompt]
         elif action == "jail":
             timeout_ms = spec.get("jail_stream_idle_timeout_ms", 300000)
-            launch = ["codex-jail-agent", "--harness", "codex", "exec", "--skip-git-repo-check", "-c",
-                      f"model_providers.train-openai.stream_idle_timeout_ms={timeout_ms}", prompt]
+            runtime = spec["route"]["runtime"]
+            if runtime == "pi":
+                launch = pi_jail_argv(timeout_ms, prompt)
+            elif runtime == "codex":
+                launch = [LAUNCHER, "--harness", "codex", "exec", "--skip-git-repo-check", "-c",
+                          f"model_providers.train-openai.stream_idle_timeout_ms={timeout_ms}", prompt]
+            else:
+                raise JobError("unavailable_capability", f"unsupported jail runtime: {runtime}; no substitution")
             launch_request = Path(job["exit_record"]).with_name("launch.json")
             save(launch_request, {"schema_version": 1, "job_id": spec["job_id"], "attempt_id": job["attempt_id"],
                                   "argv": launch, "exit_path": job["exit_record"],

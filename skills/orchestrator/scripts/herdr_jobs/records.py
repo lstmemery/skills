@@ -18,6 +18,7 @@ from .edit_scope import brief_contract_errors
 
 WORKER_MODES = frozenset(("literal", "inferential"))
 MAX_RECEIPT_ARTIFACTS = 256
+JAIL_RUNTIMES = frozenset(("pi", "codex"))
 CONTEXT_KINDS = frozenset(("test", "fixture", "source", "schema", "dependency", "document"))
 LOCAL_LANE_TASK_CLASSES = frozenset((
     "triage", "summary", "contract_artifact", "bounded_code_edit", "inventory",
@@ -579,8 +580,8 @@ def policy_record(value):
             invalid(f"route {name}: mode must be agent or jail")
         if route["runtime"] is not None:
             identifier(route["runtime"], "route runtime")
-        if route["mode"] == "jail" and route["runtime"] != "codex":
-            invalid("version 1 supports the documented Codex jail route only")
+        if route["mode"] == "jail" and route["runtime"] not in JAIL_RUNTIMES:
+            invalid("version 1 supports only Pi and Codex jail routes")
     if "pi_lane" in value:
         validate_config(value["pi_lane"])
     local_lane = value.get("local_lane")
@@ -652,9 +653,16 @@ def policy_record(value):
 def ensure_task_admitted(task_kind, job_id):
     if task_kind == "shopping":
         raise JobError("decision_needed",
-                       f"{job_id}: shopping is unsupported by managed Herdr Jobs because its jail route is Codex-only; "
-                       "launch it from a host Herdr pane with `jail-agent --claude` as documented in "
-                       "skills/orchestrator/PREFERENCES.md")
+                       f"{job_id}: shopping is unsupported by managed Herdr Jobs; its jail route is for deep research. "
+                       "Use the direct Pi jail command from a host Herdr pane as documented in "
+                       "skills/orchestrator/references/jail-routing.md")
+
+
+def validate_jail_retry_overrides(jobs, retry_override):
+    for job in jobs:
+        route = job["route"]
+        if route["mode"] == "jail" and route["runtime"] in (retry_override or {}):
+            invalid(f"{route['runtime']} retry_override is unsupported for jail workers")
 
 
 def ensure_local_lane_admitted(local_config, task_class, local_lane_scope, job_id):
@@ -1089,9 +1097,7 @@ def prepare(manifest_path, policy_path, existing_jobs=()):
             if not any(job["route"]["mode"] == "agent" and job["route"]["runtime"] == runtime
                        for job in jobs):
                 invalid(f"retry_override for {runtime} has no {runtime} workers")
-            if runtime == "codex" and any(job["route"]["mode"] == "jail"
-                                           and job["route"]["runtime"] == "codex" for job in jobs):
-                invalid("Codex retry_override is unsupported for jail workers")
+        validate_jail_retry_overrides(jobs, retry_override)
     prepared = {"schema_version": 1, "request_id": manifest["request_id"], "concurrency": concurrency,
                 "jobs": jobs, "policy": policy, "policy_digest": digest(encoded(policy))}
     if retry_override is not None:

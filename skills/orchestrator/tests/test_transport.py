@@ -107,7 +107,7 @@ class TransportTest(unittest.TestCase):
                                 "herdr_agent_help_sha256": digest(b"herdr agent help"),
                                 "herdr_pane_help_sha256": digest(b"herdr pane help"),
                                 "orchestrator_help_sha256": digest(b"orchestrator help"),
-                                "supported_kinds": ["codex", "omp"], "server_version": "0.9.3",
+                                "supported_kinds": ["codex", "omp", "pi"], "server_version": "0.9.3",
                                 "paths": {"session_id": ["server", "socket"],
                                           "server_version": ["server", "version"],
                                           "agent_state": ["result", "agent", "agent_status"],
@@ -115,7 +115,7 @@ class TransportTest(unittest.TestCase):
                                           "agent_kind": ["result", "agent", "agent"],
                                           "agent_name": ["result", "agent", "name"]},
                                 "jail_export": None,
-                                "jail_default": {"verified": True, "harness": "codex",
+                                "jail_default": {"verified": True, "harness": "pi",
                                                  "model": "gpt-6.3-astra", "effort": "xhigh"}}
         self.calls = []
         self.available = ["codex", "omp"]
@@ -166,7 +166,7 @@ class TransportTest(unittest.TestCase):
         inventory.update(groups)
         return f"{prose}\n\n```json jail-preflight\n{json.dumps(inventory, indent=2)}\n```\n"
 
-    def prepared_jail_spec(self, task_class):
+    def prepared_jail_spec(self, task_class, *, runtime=None):
         (self.root / "task.md").write_text(self.jail_task())
         (self.root / "source-input.md").write_text("Jail source input.")
         (self.root / "acceptance_test.md").write_text("Jail acceptance test.")
@@ -183,7 +183,14 @@ class TransportTest(unittest.TestCase):
             job["task_class"] = task_class
         manifest_path = self.root / "manifest.json"
         save(manifest_path, {"schema_version": 1, "request_id": "fixture", "jobs": [job]})
-        request = prepare(manifest_path, PACKAGE / "launch-policy.json")
+        policy_path = PACKAGE / "launch-policy.json"
+        if runtime is not None:
+            policy = load_json(policy_path)
+            policy["routes"]["deep_research"]["runtime"] = runtime
+            policy["model_menu"]["csv"] = str(PACKAGE / "model-menu.csv")
+            policy_path = self.root / "policy.json"
+            save(policy_path, policy)
+        request = prepare(manifest_path, policy_path)
         return request["jobs"][0]
 
     def test_jail_requires_visible_test_and_fixture_context(self):
@@ -344,6 +351,23 @@ class TransportTest(unittest.TestCase):
             del self.adapter.binding["jail_default"]
             with self.assertRaisesRegex(JobError, "jail default model/effort attestation is missing"):
                 self.adapter.preflight({"jobs": [spec]})
+
+    def test_pi_research_needs_a_matching_attestation_and_not_host_model_discovery(self):
+        spec = self.prepared_jail_spec(None)
+        self.adapter.binding["jail_export"] = {"verified": True, "host_root": str(self.root),
+                                                "worker_root": "/work"}
+        self.adapter.binding["jail_default"]["harness"] = "codex"
+        with patch("herdr_jobs.transport.shutil.which", return_value="/fake/bin/codex-jail-agent"):
+            with self.assertRaisesRegex(JobError, "jail default is not verified.*pi"):
+                self.adapter.preflight({"jobs": [spec]})
+            self.adapter.preflight({"jobs": [self.prepared_jail_spec(None, runtime="codex")]})
+            self.adapter.binding["jail_default"]["harness"] = "pi"
+            self.adapter.preflight({"jobs": [spec]})
+            with self.assertRaisesRegex(JobError, "exact jail model discovery is not verified"):
+                self.adapter.preflight({"jobs": [{**spec, "model": "claude-opus-5-6"}]})
+
+        self.assertFalse(any(call[:2] in (["pi", "--offline"], ["orchestrator", "models"])
+                             for call in self.calls))
 
     def test_changed_command_contract_stops_preflight(self):
         self.adapter.binding["herdr_help_sha256"] = "stale"
@@ -1056,7 +1080,7 @@ class TransportTest(unittest.TestCase):
         self.adapter.binding["herdr_pane_help_sha256"] = digest(b"herdr pane help")
 
         result = self.adapter.preflight({"jobs": [self.spec], "policy": {"local_lane": {}}})
-        self.assertEqual(result["binding"]["supported_kinds"], ["codex", "omp", "claude"])
+        self.assertIn("claude", result["binding"]["supported_kinds"])
 
     def test_claude_effort_is_capped_at_xhigh(self):
         self.assertEqual(effort_arguments("claude-code", "xhigh"), ["--effort", "xhigh"])
@@ -1504,8 +1528,52 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(request["editable_paths"], [])
         self.assertNotIn(prompt, argv[4])
 
+    def test_default_research_launch_passes_one_literal_pi_prompt_and_records_exit(self):
+        self.job["spec"] = self.prepared_jail_spec("long_form_research")
+        prompt = "--no-tools\nTask with $(touch never) and 'quotes'"
+        self.adapter.effect("jail", self.job, prompt)
+        command = self.calls[-1]
+        self.assertEqual(command[:4], ["herdr", "pane", "run", "moved:1"])
+        self.assertNotIn(prompt, command[4])
+        _, script, flag, request_path = shlex.split(command[4])
+        self.assertEqual(flag, "--request")
+        module_spec = importlib.util.spec_from_file_location("jail_runner", script)
+        runner = importlib.util.module_from_spec(module_spec)
+        module_spec.loader.exec_module(runner)
+
+        def launch(argv, *, check):
+            self.assertFalse(check)
+            self.assertEqual(argv, ["codex-jail-agent", "--harness", "pi", "-p",
+                                    "--model", "gpt-6.3-astra", "--thinking", "xhigh",
+                                    "--http-idle-timeout-ms", "600000", "--", prompt])
+            return SimpleNamespace(returncode=23)
+
+        self.assertEqual(runner.execute(load_json(request_path), run_process=launch,
+                                        jail_exports=self.jail_exports), 23)
+        self.assertEqual(self.adapter.observe(self.job),
+                         {"state": "exited", "identity_verified": True, "exit_code": 23})
+
+    def test_pi_jail_runner_refuses_options_or_special_prompt_before_launch(self):
+        self.job["spec"] = self.prepared_jail_spec(None)
+        self.adapter.effect("jail", self.job, "literal task")
+        _, script, _, request_path = shlex.split(self.calls[-1][4])
+        module_spec = importlib.util.spec_from_file_location("jail_runner", script)
+        runner = importlib.util.module_from_spec(module_spec)
+        module_spec.loader.exec_module(runner)
+        request = load_json(request_path)
+        argv = request["argv"]
+
+        for command in ([*argv[:-2], "--no-tools", *argv[-2:]], argv[:-2] + argv[-1:],
+                        [*argv[:7], "max", *argv[8:]], [*argv[:8], "--config", *argv[9:]],
+                        *([*argv[:-3], timeout, *argv[-2:]] for timeout in ("0", "-1", "2147483648")),
+                        [*argv[:-1], "@attachment.txt"], [*argv[:-1], "--offline"]):
+            with self.subTest(command=command), self.assertRaises(JobError):
+                runner.execute({**request, "argv": command}, jail_exports=self.jail_exports,
+                               run_process=lambda *args, **kwargs: self.fail("unexpected launch"))
+        self.assertFalse(Path(self.job["exit_record"]).exists())
+
     def test_short_routine_jail_class_uses_300000_ms_stream_timeout(self):
-        self.job["spec"] = self.prepared_jail_spec("short_routine")
+        self.job["spec"] = self.prepared_jail_spec("short_routine", runtime="codex")
         prompt = "short task"
 
         self.adapter.effect("jail", self.job, prompt)
@@ -1518,7 +1586,7 @@ class TransportTest(unittest.TestCase):
                                            prompt])
 
     def test_long_form_research_jail_class_uses_600000_ms_stream_timeout(self):
-        self.job["spec"] = self.prepared_jail_spec("long_form_research")
+        self.job["spec"] = self.prepared_jail_spec("long_form_research", runtime="codex")
         prompt = "long research task"
 
         self.adapter.effect("jail", self.job, prompt)
@@ -1538,10 +1606,9 @@ class TransportTest(unittest.TestCase):
 
         runner_argv = shlex.split(self.calls[-1][4])
         request = load_json(runner_argv[3])
-        self.assertEqual(request["argv"], ["codex-jail-agent", "--harness", "codex", "exec",
-                                           "--skip-git-repo-check", "-c",
-                                           "model_providers.train-openai.stream_idle_timeout_ms=300000",
-                                           prompt])
+        self.assertEqual(request["argv"], ["codex-jail-agent", "--harness", "pi", "-p",
+                                           "--model", "gpt-6.3-astra", "--thinking", "xhigh",
+                                           "--http-idle-timeout-ms", "300000", "--", prompt])
 
     def test_omitted_jail_class_uses_300000_ms_stream_timeout(self):
         self.job["spec"] = self.prepared_jail_spec(None)
@@ -1551,10 +1618,9 @@ class TransportTest(unittest.TestCase):
 
         runner_argv = shlex.split(self.calls[-1][4])
         request = load_json(runner_argv[3])
-        self.assertEqual(request["argv"], ["codex-jail-agent", "--harness", "codex", "exec",
-                                           "--skip-git-repo-check", "-c",
-                                           "model_providers.train-openai.stream_idle_timeout_ms=300000",
-                                           prompt])
+        self.assertEqual(request["argv"], ["codex-jail-agent", "--harness", "pi", "-p",
+                                           "--model", "gpt-6.3-astra", "--thinking", "xhigh",
+                                           "--http-idle-timeout-ms", "300000", "--", prompt])
 
     def test_verified_exit_record_survives_absent_agent(self):
         self.spec["route"]["mode"] = "jail"

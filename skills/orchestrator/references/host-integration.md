@@ -13,24 +13,28 @@ Copy [host-contract.example.json](../examples/host-contract.example.json) to the
 5. Verify `herdr pane read <pane-id> --source visible --lines 200` returns raw terminal text on stdout and that an owned agent's active turn visibly reports `Working`. Verify the native-argument boundary of `herdr agent start ... -- <AGENT_ARG>...`; the Codex prompt is one argument, alongside `-C`, any resolved `-m` value, and requested `model_reasoning_effort`. Verify the coordinator and worker use the same `CODEX_HOME` (default `~/.codex`) and that the helper persists exact-cwd trust in that home's config.toml before launch, with a backup and atomic replace under its sibling lock. The `-c projects.*.trust_level` override alone failed the 2026-10-21 canary. Check quoted/Unicode paths and a fresh ordinary worker cwd; confirm Working without a trust dialog. A remaining startup trust dialog must produce a settled failed launch and allow `finish` to record a failed/blocked disposition and close the owned workspace without a worker receipt. Verify Claude `--model` and `--effort` and Pi provider, model, and `--thinking` arguments for the exact installed runtimes. The helper checks the owned identity and idle startup state before submitting non-Codex prompts, and it refuses trust or authentication dialogs without sending input. The start command may exit with a readiness timeout while a Codex turn is working.
 6. Run the exact command `herdr workspace list` and verify its JSON response has `result.type` equal to `workspace_list`, `result.workspaces` as an array, and each workspace record has a nonempty string `workspace_id`. `workspace_is_open()` relies on this shape when reconciling workspace closure and fails if it differs. Also verify the split and move response paths: `result.pane.pane_id` and `result.move_result.pane.pane_id`. Herdr 0.9.3's `PaneMoveResult` exposes a newly created workspace at `result.move_result.created_workspace.workspace_id`; verify the installed response and confirm `herdr workspace close <workspace-id>` closes only that owned workspace. If the installed API differs, adjust the narrow adapter and its response fixtures before use.
 7. For jail jobs, verify the actual launcher/export mechanism. This version supports a stable host directory that mirrors the worker workspace root and preserves job-specific relative paths. Bind `host_root` and `worker_root` only when that property has been demonstrated. Ensure the launcher returns after artifacts have been exported. If this host instead allocates dynamic per-container export paths, adapt `check_export` and the output binding before enabling jail work; do not invent a mapping or use publication markers as transport.
-8. Check that the internal Python launcher monitor is recognized appropriately during the finite `jail-agent --harness codex exec` run. Its host-side exit record must survive agent exit. Confirm native model and effort arguments for every ordinary runtime/model combination to be enabled.
+8. Verify the managed Pi jail command using the installed `codex-jail-agent` adapter and the actual jail image. Confirm the exact model and effective effort, that `--http-idle-timeout-ms` applies the per-job idle limit, and that `--` forwards one literal prompt, including a leading dash. Check the finite process and its host-side exit record, which must survive agent exit. If enabling an explicit Codex jail policy, verify that route separately. Confirm native model and effort arguments for every ordinary runtime/model combination to be enabled.
 
-For the managed jail route, after verifying the launcher and the jail's
-`gpt-6.3-astra` xhigh default, add this top-level sibling to `jail_export` in
-`host-contract.json`:
+For the default managed jail route, after verifying the launcher and the
+jail's Pi `gpt-6.3-astra` xhigh tuple, add this top-level sibling to
+`jail_export` in `host-contract.json`:
 
 ```json
 "jail_default": {
   "verified": true,
-  "harness": "codex",
+  "harness": "pi",
   "model": "gpt-6.3-astra",
   "effort": "xhigh"
 }
 ```
 
-Set `verified` only after the actual jailed default has been confirmed. The
-managed helper refuses a missing attestation and any model or effort other than
-this verified pair.
+Set `verified` only after confirming this tuple and command in the actual
+jail. The helper also requires the selected kind in the host's verified
+`supported_kinds`. It refuses a missing attestation or any harness, model,
+or effort mismatch. An explicit Codex jail policy instead requires an
+independently verified `harness: "codex"` attestation for the same model and
+effort. The binding attests a single jail route; do not relabel an existing
+attestation without reverifying. Offline tests do not attest either route.
 
 For ordinary Claude jobs, the operator may bind an exact catalog independently
 of `orchestrator models claude-code`, which can return only partial aliases.

@@ -20,7 +20,7 @@ Current explicit user instructions take precedence.
 - Pi is the default harness for host workers on Claude and Codex models (Matt
   2026-12-28). The menu names `pi` with provider `claude` or `codex`. A request
   that names the Claude Code or Codex CLI keeps the menu's model and effort on
-  that CLI. Jailed routes are unchanged.
+  that CLI. The ordinary-worker menu does not select jailed models.
 - "Luna agents" or "luna workers" means Pi with Codex `gpt-6-luna` at max effort,
   which is the menu's `luna` entry. Pin the complete tuple (`runtime: pi`,
   `provider: codex`) when Matt asks by name. Never translate this request into
@@ -29,9 +29,10 @@ Current explicit user instructions take precedence.
   report it; never send it to another harness. Saved OMP jobs keep their
   recorded identity. `pi` is a separate harness, never an alias for `omp`, and
   ordinary Pi stays available.
-- Deep research uses jailed Codex `gpt-6.3-astra` at xhigh (since 2026-12-12; `gpt-6.2-astra` from 2026-11-21); never substitute.
-  Shopping uses jailed Claude with its managed model/effort. Read
-  [jail routing](references/jail-routing.md) before either route.
+- Deep research uses jailed Pi with `gpt-6.3-astra` at xhigh. Shopping uses
+  the direct Pi jail route with `claude-opus-5-6` at high. Preserve explicit
+  pins; never substitute. Read [jail routing](references/jail-routing.md)
+  before either route.
 - Give absolute paths for every file/folder in reports, task cards, and decision
   docs; never relative or `~`-elided paths (Matt 2026-10-24).
 - Use a new Herdr pane and workspace for each worker, preserve user focus, and

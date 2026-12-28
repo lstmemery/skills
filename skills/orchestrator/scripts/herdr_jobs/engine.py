@@ -16,7 +16,7 @@ from .admission import (AdmissionStore, backoff_delay, dispatch_lease_id, normal
 from .edit_scope import declared_brief_contract
 from .records import (MAX_RECEIPT_ARTIFACTS, JobError, atomic_bytes, bounded_file, digest, encoded, fields,
                       ensure_local_lane_admitted, ensure_task_admitted, integer, load_json, now,
-                      parse_json, read_regular, save, validate_receipt,
+                      parse_json, read_regular, save, validate_jail_retry_overrides, validate_receipt,
                       jail_context_path, protected_paths_record, text, version)
 from .retry import prepare_pi_run_profile
 from .local_lane import local_lane_instruction
@@ -880,6 +880,7 @@ class Engine:
         if (request.get("retry_override") is not None
                 and request["retry_override"] != stored.get("retry_override")):
             raise JobError("conflict", "added jobs must use the run's pinned retry_override")
+        validate_jail_retry_overrides(request["jobs"], stored.get("retry_override"))
         old_ids = {job["job_id"] for job in stored["jobs"]}
         if any(job["job_id"] in old_ids for job in request["jobs"]):
             raise JobError("conflict", "an added job_id already exists in this run")
