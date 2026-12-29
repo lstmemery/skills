@@ -676,6 +676,55 @@ class JobsTest(unittest.TestCase):
         self.assertEqual(state["jobs"][1]["provider"], "llama-local")
         self.assertEqual(state["jobs"][1]["resolved_model"], "qwen3.8-27b-uncensored")
 
+    def stage_jail_context(self, generation):
+        build = self.jail_root / "build"
+        context = build / f"ctx-{generation}"
+        context.mkdir(parents=True)
+        for path in (self.context_test, self.context_fixture):
+            (context / path.name).write_bytes(path.read_bytes())
+        (build / "current").write_text(f"{generation}\n", encoding="ascii")
+        self.context_test = context / self.context_test.name
+        self.context_fixture = context / self.context_fixture.name
+
+    def test_add_collects_an_unrelated_job_after_finished_jail_context_rotates(self):
+        self.stage_jail_context("old")
+        self.write_jobs(1, ["deep_research"])
+        code, result = self.call(wait_seconds=self.SETTLE_LIMIT)
+        self.assertEqual((code, result.get("batch_state")), (0, "collected"), result)
+        prior_attempt = self.state()["jobs"][0]["attempt_id"]
+        self.stage_jail_context("new")
+        self.write_add_job(provider="claude", model="claude-sonnet-5-6", local_lane=False)
+
+        code, result = self.call("add", wait_seconds=self.SETTLE_LIMIT)
+
+        self.assertEqual((code, result.get("batch_state")), (0, "collected"), result)
+        jobs = self.state()["jobs"]
+        self.assertEqual([job["spec"]["job_id"] for job in jobs], ["job0", "job-added"])
+        self.assertEqual(jobs[0]["attempt_id"], prior_attempt)
+        self.assertEqual(sum(event["action"] == "jail" for event in self.events()), 1)
+
+    def test_add_refuses_a_pending_job_whose_jail_context_rotated(self):
+        self.stage_jail_context("old")
+        stale_test = self.context_test
+        self.write_jobs(2, ["ordinary", "deep_research"], runtime="pi", concurrency=1,
+                        provider="claude", model="claude-sonnet-5-6", effort="medium")
+        self.configure(jobs={"job0": "working"})
+        _, result = self.call(wait_seconds=2)
+        self.assertEqual([job["phase"] for job in result["jobs"]], ["submitted", "pending"])
+        state_path = self.run / "state.json"
+        prior_state = state_path.read_bytes()
+        self.stage_jail_context("new")
+        self.write_add_job(provider="claude", model="claude-sonnet-5-6", local_lane=False)
+        manifest = json.loads(self.manifest.read_text())
+        manifest["concurrency"] = 1
+        self.manifest.write_text(json.dumps(manifest))
+
+        code, result = self.call("add", wait_seconds=2)
+
+        self.assertEqual((code, result.get("error")), (2, "invalid_input"), result)
+        self.assertIn(f"outside jail-visible export roots: {stale_test}", result["message"])
+        self.assertEqual(state_path.read_bytes(), prior_state)
+
     def test_old_zai_run_record_still_loads(self):
         self.call()
         state = self.state()
