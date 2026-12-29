@@ -1,9 +1,11 @@
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -85,7 +87,6 @@ class JailBriefPreflightTest(unittest.TestCase):
         self.assertIn("systemd unit action requires inspected steps for backup.service", process.stderr)
 
     def test_check_brief_agrees_with_launch_check_on_absolute_work_entries(self):
-        from pathlib import PurePosixPath
         sys.path.insert(0, str(PACKAGE / "scripts"))
         try:
             from herdr_jobs.records import validate_jail_task_inputs
@@ -137,10 +138,14 @@ class JailBriefPreflightTest(unittest.TestCase):
             from herdr_jobs import jail_brief, records
         finally:
             sys.path.pop(0)
-        self.assertEqual(
-            {str(jail_root) for _, jail_root in records.JAIL_CONTEXT_EXPORTS},
-            set(jail_brief.JAIL_VISIBLE_ROOTS),
-        )
+        generation = self.root / "build" / "ctx-sample"
+        generation.mkdir(parents=True)
+        (generation.parent / "current").write_bytes(b"sample\n")
+        work = self.root / "work"
+        work.mkdir()
+        with patch.dict(os.environ, {"PII_JAIL_S0_TEST_ROOT": str(self.root)}):
+            self.assertEqual(set(records.jail_context_paths([generation, work])),
+                             set(jail_brief.JAIL_VISIBLE_ROOTS))
 
     def test_check_brief_rejects_artifacts_that_are_not_flat_import_filenames(self):
         process = self.call(self.make_brief(artifact_paths=["reports/report.md"]))

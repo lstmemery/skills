@@ -25,14 +25,8 @@ LOCAL_LANE_TASK_CLASSES = frozenset((
     "local_file_analysis",
 ))
 
-# run-jail.sh mounts these host sources into the worker at the corresponding
-# container roots. PII_JAIL_S0_TEST_ROOT mirrors jail-session.sh's test-only
-# root override; production launches use its fixed /var/lib/pii-jail root.
-_jail_root_value = os.environ.get("PII_JAIL_S0_TEST_ROOT", "/var/lib/pii-jail")
-JAIL_CONTEXT_EXPORTS = (
-    (Path(_jail_root_value) / "build/ctx", PurePosixPath(jail_brief.JAIL_BUNDLE_ROOT)),
-    (Path(_jail_root_value) / "work", PurePosixPath(jail_brief.JAIL_WORK_ROOT)),
-) if _jail_root_value else ()
+JAIL_BUNDLE_ROOT = jail_brief.JAIL_BUNDLE_ROOT
+JAIL_GENERATION = re.compile(rb"([A-Za-z0-9][A-Za-z0-9._-]{0,63})\n?")
 
 # These controls are protected even when a caller omits an explicit path list.
 # The list is prompt data as well as a declaration checked at the launch boundary.
@@ -443,18 +437,62 @@ def _context_entries(value):
     return entries
 
 
+def _current_jail_bundle(root):
+    try:
+        pointer = bounded_file(root, "build/current", limit=65)
+    except (OSError, JobError) as error:
+        raise JobError("invalid_input", "cannot read jail generation pointer build/current") from error
+    match = JAIL_GENERATION.fullmatch(pointer)
+    if match is None:
+        invalid("invalid jail generation ID in build/current")
+    bundle = root / "build" / ("ctx-" + match[1].decode("ascii"))
+    try:
+        if bundle.parent.resolve(strict=True) != bundle.parent:
+            invalid("current jail generation directory is unavailable or unsafe")
+        descriptor = os.open(bundle, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        os.close(descriptor)
+    except (OSError, RuntimeError) as error:
+        raise JobError("invalid_input", "current jail generation directory is unavailable or unsafe") from error
+    return bundle
+
+
+def _default_jail_exports(paths):
+    # Mirrors the session's test-only root override; production uses its fixed root.
+    root_value = os.environ.get("PII_JAIL_S0_TEST_ROOT", "/var/lib/pii-jail")
+    if not root_value:
+        return []
+    root = Path(root_value).absolute()
+    work = _path_key(root / "work")
+    exports = [(work, PurePosixPath(jail_brief.JAIL_WORK_ROOT))]
+    if any(not path.is_relative_to(work) for path in paths):
+        exports.append((_current_jail_bundle(root), PurePosixPath(JAIL_BUNDLE_ROOT)))
+    return exports
+
+
+def _map_jail_context_paths(paths, exports):
+    if exports is None:
+        exports = _default_jail_exports(paths)
+    else:
+        exports = [(_path_key(host), PurePosixPath(jail)) for host, jail in exports]
+    mapped = []
+    for path in paths:
+        for host_root, jail_root in exports:
+            if path.is_relative_to(host_root):
+                mapped.append(str(jail_root / path.relative_to(host_root).as_posix()))
+                break
+        else:
+            invalid(f"required_context path is outside jail-visible export roots: {path}")
+    return mapped
+
+
+def jail_context_paths(paths, exports=None):
+    """Map host paths using one current generation per check, if /ctx is needed."""
+    return _map_jail_context_paths([_path_key(path) for path in paths], exports)
+
+
 def jail_context_path(path, exports=None):
     """Map an exported host path to the path visible inside the jail."""
-    host_path = _path_key(path)
-    mapped_exports = JAIL_CONTEXT_EXPORTS if exports is None else exports
-    for host_root, jail_root in mapped_exports:
-        host_root = _path_key(host_root)
-        try:
-            relative = host_path.relative_to(host_root)
-        except ValueError:
-            continue
-        return str(PurePosixPath(jail_root) / PurePosixPath(relative.as_posix()))
-    invalid(f"required_context path is outside jail-visible export roots: {path}")
+    return jail_context_paths([path], exports)[0]
 
 
 def validate_required_context(value, base=None, require_test_fixture=False, check_exists=True,
@@ -463,15 +501,15 @@ def validate_required_context(value, base=None, require_test_fixture=False, chec
     entries = _context_entries(value)
     resolved = []
     seen = set()
-    for index, entry in enumerate(entries):
+    paths = [_path_key(entry["path"], base) for entry in entries]
+    if jail_visible:
+        _map_jail_context_paths(paths, jail_exports)
+    for entry, path in zip(entries, paths):
         original = entry["path"]
-        path = _path_key(original, base)
         key = str(path)
         if key in seen:
             invalid(f"required_context contains duplicate path: {original}")
         seen.add(key)
-        if jail_visible:
-            jail_context_path(path, jail_exports)
         if check_exists:
             if path.is_symlink() or not path.is_file():
                 invalid(f"required_context path is unavailable: {original}")
@@ -487,21 +525,14 @@ def validate_required_context(value, base=None, require_test_fixture=False, chec
     return resolved
 
 
-# Worker inputs are checked from the brief's machine-readable inventory, not its
-# prose: free-text scanning both refused readable paths and missed unnamed ones.
-# Bundle-relative inventory entries resolve under the build/ctx -> /ctx mount in
-# JAIL_CONTEXT_EXPORTS.
-JAIL_BUNDLE_ROOT = jail_brief.JAIL_BUNDLE_ROOT
-
-
 def validate_jail_task_inputs(task, context, jail_exports=None):
-    """Refuse a jailed task whose jail-preflight inventory names an undeclared input."""
+    """Refuse a jail-preflight inventory that names an undeclared input."""
     text(task, "jailed task")
     inputs, issues = jail_brief.inventory_inputs(task)
     if issues:
         invalid("jailed task needs a valid worker input inventory: " + "; ".join(issues)
                 + " (list every file the worker reads; see templates/jail-task-brief.md)")
-    visible = {jail_context_path(entry["path"], jail_exports) for entry in context}
+    visible = set(jail_context_paths((entry["path"] for entry in context), jail_exports))
     for label, entry in inputs:
         path = jail_brief.worker_input_path(entry, JAIL_BUNDLE_ROOT)
         if path is None:
