@@ -155,7 +155,7 @@ class JailContextGenerationTest(unittest.TestCase):
         engine.state = {"request": {"request_id": "fixture"}}
         spec = {"job_id": "fixture", "route": {"mode": "jail"},
                 "required_context": [{"path": str(path), "purpose": "Sample", "kind": "fixture"}]}
-        job = {"spec": spec, "attempt_id": "attempt1", "worker_output": "/work/out"}
+        job = {"spec": spec, "attempt_id": "attempt1", "worker_output": "/work/result"}
 
         prompt = engine.prompt(job)
         self.assertIn("- /ctx/inputs/data.md: Sample (fixture)", prompt)
