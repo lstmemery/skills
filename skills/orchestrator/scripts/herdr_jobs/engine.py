@@ -904,8 +904,8 @@ class Engine:
 
     def validate_prompts(self):
         for job in self.state["jobs"]:
-            # A settled job's inputs belong to its old launch, not to build/current.
-            if not job["settled"] and self.prompt_size(job) > MAX_PROMPT_BYTES:
+            # Batch validation is for new attempts; effect() checks before dispatch.
+            if never_launched(job) and self.prompt_size(job) > MAX_PROMPT_BYTES:
                 raise JobError("invalid_input", f"{job['spec']['job_id']}: managed prompt exceeds 100000 UTF-8 bytes")
 
     def prompt_size(self, job):

@@ -703,6 +703,46 @@ class JobsTest(unittest.TestCase):
         self.assertEqual(jobs[0]["attempt_id"], prior_attempt)
         self.assertEqual(sum(event["action"] == "jail" for event in self.events()), 1)
 
+    def prepare_add_after_working_jail_context_rotates(self):
+        self.stage_jail_context("old")
+        self.write_jobs(1, ["deep_research"])
+        self.configure(jobs={"job0": "working"})
+        _, result = self.call(wait_seconds=1)
+        job = result["jobs"][0]
+        self.assertEqual((job["phase"], job["observed"]["state"], job["settled"]),
+                         ("submitted", "working", False))
+        prior = self.state()["jobs"][0]
+        self.stage_jail_context("new")
+        self.write_add_job(provider="claude", model="claude-sonnet-5-6", local_lane=False)
+        return prior
+
+    def test_add_collects_an_unrelated_job_while_rotated_jail_job_keeps_working(self):
+        prior = self.prepare_add_after_working_jail_context_rotates()
+
+        code, result = self.call("add", wait_seconds=2)
+
+        self.assertEqual((code, result.get("batch_state")), (0, "active"), result.get("message"))
+        working, added = result["jobs"]
+        self.assertEqual(working["attempt_id"], prior["attempt_id"])
+        self.assertEqual(working["observed"]["state"], "working")
+        self.assertFalse(working["settled"])
+        self.assertEqual((added["job_id"], added["collection"]["outcome"]), ("job-added", "complete"))
+        self.assertEqual(sum(event["action"] == "jail" for event in self.events()), 1)
+
+    def test_add_collects_after_a_rotated_jail_job_exits_between_calls(self):
+        prior = self.prepare_add_after_working_jail_context_rotates()
+        self.configure(jobs={"job0": "exited_jail"})
+        FakeHost(self.fixture, None).receipt(prior, "normal")
+
+        code, result = self.call("add", wait_seconds=self.SETTLE_LIMIT)
+
+        self.assertEqual((code, result.get("batch_state")), (0, "collected"), result.get("message"))
+        exited, added = result["jobs"]
+        self.assertEqual((exited["attempt_id"], exited["observed"]["state"]),
+                         (prior["attempt_id"], "exited"))
+        self.assertEqual(added["job_id"], "job-added")
+        self.assertEqual(sum(event["action"] == "jail" for event in self.events()), 1)
+
     def test_add_refuses_a_pending_job_whose_jail_context_rotated(self):
         self.stage_jail_context("old")
         stale_test = self.context_test
