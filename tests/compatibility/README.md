@@ -9,8 +9,8 @@ COMPAT_AGENTS_ROOT=/path/to/agents-worktree \
 
 These fixtures pin the behavior supplied for ticket #1240. Production code is
 unchanged. The corpus is shared by tests of HN/ML runners, delivery/reverification,
-capture, disposition synchronization/preflight, and calendar classification/plan
-validation. The three orchestrator review suites also use `review_evidence` or
+capture, disposition synchronization/preflight, and calendar event
+parsing. The three orchestrator review suites also use `review_evidence` or
 `review_bundle`; the existing recovery suite uses `pending_archive`.
 
 | Fixture | Durable contract and public consumers |
@@ -19,7 +19,7 @@ validation. The three orchestrator review suites also use `review_evidence` or
 | `delivery.json` | Message-ID and emailed marker bytes, legacy markers, delivered/submitted/failed JSON and exit codes. Consumed by `deliver`, `deliver_report`, `reverify_pending`, and ML's receipt fast path. |
 | `capture-v1.json` | Complete sealed manifest, blobs, diff, history, completion marker and verification result. Read through capture CLI verify/read; compared against CLI capture output. |
 | `review.json` | Complete v1/v2 sidecars, both Markdown axes, response lines, identity roster, and invalid evidence cases. Passed through `sync_dispositions` and `review_records`, including the real capture verifier. |
-| `calendar.json` | Fictional ICS, exact event JSON and seven-day grids. Passed through `event_from_ics`, `classify`, calendar-days CLI, and `check_plan.validate`. Pins UTC all-day dates, both DST transitions, exclusive ends, dinner boundaries, away precedence and evidence text. |
+| `calendar.json` | Fictional ICS and exact event JSON. Passed through `event_from_ics`. Pins UTC all-day dates, both DST transitions and exclusive ends. |
 | `state-v1.json` | Current and legacy v1 checkpoints, expected public result, and refusal cases for unsupported versions and inconsistent identity. Intended for `Engine.load`, `result`, and `checkpoint`; see the verification limitation below. |
 
 `fixture_builders.py` loads fresh copies and materializes isolated review/capture
@@ -28,8 +28,7 @@ these pure builders directly; `builders.py` re-exports them for the compatibilit
 suite and adds the consumers that require the paired agents repository. Neither
 module calls a production parser to manufacture expectations. Tests compare complete
 JSON objects and exact marker strings, including final newlines. Existing fake
-SMTP/IMAP classes and the complete meal-plan builder are reused from their
-bundled test modules.
+SMTP/IMAP classes are reused from their bundled test modules.
 
 The corpus spans two repositories. `COMPAT_AGENTS_ROOT` selects the paired
 agents checkout containing `skills-local/`; the orchestrator and capture

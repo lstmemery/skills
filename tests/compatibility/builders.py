@@ -4,7 +4,6 @@ Each load returns fresh data. Expected outputs stay in the fixture files; these
 builders only bind identities and materialize inputs for public consumers.
 """
 
-import copy
 import importlib.util
 import json
 import os
@@ -48,20 +47,6 @@ def load_module(name, source_path):
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
-
-
-def calendar_block(grid):
-    """The existing handoff copies days, not classifier metadata, into a plan."""
-    days = copy.deepcopy(grid["days"])
-    return {
-        "status": "ok", "source": "fictional calendar compatibility fixture",
-        "days": days,
-        "skipped_days": [
-            {"date": day["date"], "reason": "matt-away" if day["matt"] == "away" else "evening-booked",
-             "evidence": day["evidence"][0]}
-            for day in days if day["evening"] != "free"
-        ],
-    }
 
 
 def pending_archive(root, day, message_id):
