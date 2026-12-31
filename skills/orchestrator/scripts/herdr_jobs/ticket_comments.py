@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shlex
 import stat
+import subprocess
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -54,6 +55,7 @@ class VikunjaTracker:
     def from_environment(cls, env, deadline):
         url = env.get("VIKUNJA_URL", "").rstrip("/")
         env_file = env.get("ORCHESTRATOR_VIKUNJA_ENV_FILE")
+        vault_key = env.get("ORCHESTRATOR_VIKUNJA_VAULT_KEY")
         project = env.get("VIKUNJA_PROJECT_ID", "")
         try:
             parts = urlsplit(url)
@@ -62,10 +64,10 @@ class VikunjaTracker:
             return None
         if (parts.scheme != "https" or not parts.hostname or parts.username is not None
                 or port == 0 or parts.query or parts.fragment or re.search(r"[\s\x00-\x1f\x7f]", url)
-                or not env_file or not re.fullmatch(r"[1-9][0-9]{0,18}", project)
+                or not (vault_key or env_file) or not re.fullmatch(r"[1-9][0-9]{0,18}", project)
                 or int(project) > 2**63 - 1):
             return None
-        token = _read_configured_token(env_file)
+        token = _read_vault_token(vault_key, deadline) if vault_key else _read_configured_token(env_file)
         if token is None:
             return None
         api_url = url if url.endswith("/api/v1") else url + "/api/v1"
@@ -131,6 +133,17 @@ class VikunjaTracker:
                 and isinstance(comment.get("comment"), str) and has_marker(comment["comment"], marker)):
             return comment["id"]
         raise TrackerUnavailable
+
+
+def _read_vault_token(name, deadline):
+    try:
+        done = subprocess.run(
+            ["vault-run", "--unmasked", "--env", f"K={name}", "--", "/usr/bin/printenv", "K"],
+            capture_output=True, text=True, timeout=min(deadline.remaining(), 15))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    token = done.stdout.strip()
+    return token if done.returncode == 0 and re.fullmatch(r"[A-Za-z0-9._~+/=-]+", token) else None
 
 
 def _read_configured_token(env_file):

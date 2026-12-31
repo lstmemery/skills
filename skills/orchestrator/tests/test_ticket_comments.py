@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -331,6 +332,18 @@ class VikunjaTrackerTest(unittest.TestCase):
             self.assertEqual(env["VIKUNJA_TOKEN"], "unused-token")
             env_file.chmod(0o644)
             self.assertIsNone(VikunjaTracker.from_environment(env, deadline))
+
+    def test_tracker_reads_a_vault_key_and_refuses_a_failed_read(self):
+        env = {"VIKUNJA_URL": "https://tracker.example", "VIKUNJA_PROJECT_ID": "3",
+               "ORCHESTRATOR_VIKUNJA_VAULT_KEY": "some-key"}
+        with TemporaryDirectory() as directory:
+            helper = Path(directory) / "vault-run"
+            for body, expected in (("echo fixture-token", "fixture-token"), ("exit 1", None), ("echo two words", None)):
+                helper.write_text(f"#!/bin/sh\n{body}\n")
+                helper.chmod(0o700)
+                with self.subTest(body=body), patch.dict(os.environ, {"PATH": directory}):
+                    tracker = VikunjaTracker.from_environment(env, Deadline(5))
+                    self.assertEqual(tracker and tracker.token, expected)
 
     def test_reads_comment_pages_to_empty_nil_page(self):
         tracker = VikunjaTracker("https://tracker.example/api/v1", 3, "fixture-token", Deadline(5))

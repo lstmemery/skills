@@ -766,11 +766,11 @@ A harness sandbox that limits writes must allow the scratch root.
 Set a job's `ticket_id` to the positive numeric Vikunja task ID to authorize the
 coordinator to post a receipt comment on that ticket. The binding is part of the
 pinned job request. Set `VIKUNJA_URL` to the HTTPS instance URL,
-`VIKUNJA_PROJECT_ID` to the coordinator's Vikunja project, and
-`ORCHESTRATOR_VIKUNJA_ENV_FILE` to an absolute path to a private,
-coordinator-owned Vikunja env file, such as the existing
-`~/.config/vikunja-mcp/env` resolved by the shell. The file supplies
-`VIKUNJA_TOKEN` with task read and task-comment read and create access. The
+`VIKUNJA_PROJECT_ID` to the coordinator's Vikunja project, and one token source:
+`ORCHESTRATOR_VIKUNJA_VAULT_KEY`, a key name that `vault-run` can read, or
+`ORCHESTRATOR_VIKUNJA_ENV_FILE`, an absolute path to a private,
+coordinator-owned file that sets `VIKUNJA_TOKEN`. The vault key wins if both are
+set. The token needs task read and task-comment read and create access. The
 coordinator reads the token into its HTTP client without exporting it to worker
 processes. It verifies the exact ticket belongs to the configured project
 before reading or writing its comments.
