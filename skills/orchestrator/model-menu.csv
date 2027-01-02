@@ -1,6 +1,6 @@
 name,model,effort,harness,provider,use
 sol,gpt-6.2-sol,high,pi,codex,Default. Implementation and debugging and general work
 luna,gpt-6-luna,max,pi,codex,Bounded or bulk work with checks that can be run
-sonnet,claude-sonnet-5-6,medium,pi,claude,Routine implementation or exploration and the first choice when Codex runs low
-opus,claude-opus-5-6,high,pi,claude,Hard diagnosis or independent review or long synthesis
+sonnet,claude-sonnet-5-6,medium,pi,claude,Routine implementation or exploration; ordinary review of Codex work; the first choice when Codex runs low
+opus,claude-opus-5-6,high,pi,claude,Hard diagnosis or review of risky changes or long synthesis
 astra,gpt-6.3-astra,high,pi,codex,Hardest work. Matt must approve each host launch
