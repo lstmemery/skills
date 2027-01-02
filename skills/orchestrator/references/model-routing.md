@@ -34,8 +34,8 @@ Add a `routing_assessment` when the reason will not be obvious to a reviewer. Se
 - Spare capacity is a reason to use a stronger model, and not a reason to launch
   more workers.
 - Read both pools before a batch (`quota-axi`). When either Codex window is low or
-  is being used faster than it refills, choose the Claude entries. At the quota
-  floor the gate refuses Codex and the coordinator must choose.
+  is being used faster than it refills, choose the Claude entries, except for reviews,
+  which follow the next rule. At the quota floor the gate refuses Codex and the coordinator must choose.
 - A reviewer is never the author and never `luna`. Changes that can delete data, handle
   secrets, or touch hosts, services, the network, backups, permissions or safety checks
   go to `opus`. Other changes go to the model family that did not write them: `sonnet`
