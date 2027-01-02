@@ -36,6 +36,10 @@ Add a `routing_assessment` when the reason will not be obvious to a reviewer. Se
 - Read both pools before a batch (`quota-axi`). When either Codex window is low or
   is being used faster than it refills, choose the Claude entries. At the quota
   floor the gate refuses Codex and the coordinator must choose.
+- A reviewer is never the author and never `luna`. Changes that can delete data, handle
+  secrets, or touch hosts, services, the network, backups, permissions or safety checks
+  go to `opus`. Other changes go to the model family that did not write them: `sonnet`
+  for Codex work, `sol` for Claude work.
 - `astra` still needs Matt's approval token for each host launch. The default and
   unnamed pins never select it.
 - For Matt's network/router floor and the hard host diagnosis or review default,

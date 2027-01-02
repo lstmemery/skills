@@ -9,7 +9,7 @@ Report findings and leave implementation to a separate requested change. Report 
 
 ## Capture the requested scope
 
-If the assignment names a finished capture, use it and do not capture again. `python3 <skill-dir>/scripts/capture.py verify --capture <dir>` checks it and prints its coverage and gaps; `diff.patch` and `commits.txt` are in its folder; `capture.py read --capture <dir> [--side before] --path <file>` prints a captured file. Do not print `manifest.json`, which can be megabytes on one line. Then read [CAPTURE.md](CAPTURE.md) only if a command fails or there are gaps.
+If the assignment names a finished capture, use it and do not capture again. `python3 <skill-dir>/scripts/capture.py verify --capture <dir>` checks it and prints its coverage and gaps; `diff.patch` and `commits.txt` are in its folder; `read --capture <dir> [--side before] --path <file>` on the same script prints a captured file. Do not print `manifest.json`, which can be megabytes on one line. Then read [CAPTURE.md](CAPTURE.md) only if a command fails or there are gaps.
 
 Otherwise use [CAPTURE.md](CAPTURE.md) and `scripts/capture.py` to capture the branch, exact base-to-HEAD range, or working changes outside the repository. Both axes use the same verified capture and its saved inventories. For a particular non-root commit, use a detached checkout at that commit and its parent as the exact base. For a merge, establish which parent the user wants. Clarify ambiguous scope.
 
