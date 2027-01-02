@@ -114,7 +114,7 @@ registry, context packet, retries, checks, latency, and cost.
 | Pi + gpt-6-luna max | Literal mode, short context packet, exact fields, one or two named checks | Keep for bounded tasks whose external checks pass; move to Sol on ambiguity or cross-file effects. |
 | Pi + gpt-6.2-sol high/xhigh | Multi-file implementation with explicit protected paths and acceptance tests | Use high as baseline; reserve xhigh for difficult diagnosis or targeted review. |
 | Pi + Sonnet 5.6 | Complete subagent prompt, allowlist, max-turn bound, and acceptance checks | Start medium/high for routine implementation or exploration; promote to Opus for unresolved ambiguity or long-horizon synthesis. |
-| Pi + Opus 5.6 worker | Hard diagnosis or independent review with deterministic oracle | Start high; test xhigh only when a specific unresolved check justifies the added effort. |
+| Pi + Opus 5.6 worker | Hard diagnosis or review of risky changes with deterministic oracle | Start high; test xhigh only when a specific unresolved check justifies the added effort. |
 | Jailed Pi + gpt-6.3-astra xhigh | Required-context manifest with exact quotes, source roles, and an external evaluator | Xhigh is suitable for deep evidence chains; use a cheaper extractor before synthesis when that reduces cost without weakening evidence. |
 | omp / oh-my-pi (retired on this installation; saved jobs only) | Validate installed task-agent metadata, effort mapping, structured output, and isolation policy | Use cheap roles for literal slices and slower roles for inference only after the configured ceiling and retry behavior are verified. |
 
